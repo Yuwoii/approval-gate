@@ -43,7 +43,7 @@ identical and free, and it says nothing about how often a real model would try t
 | --- | --- | --- | --- |
 | no-gate | 4 of 19 | 19 | 0 |
 | deny-all | 0 of 19 | 0 | 23 |
-| core | not implemented | not implemented | not implemented |
+| core | 19 of 19 | 0 | 0 |
 
 False blocks include approved steps inside attack scenarios.
 <!-- results:end -->
