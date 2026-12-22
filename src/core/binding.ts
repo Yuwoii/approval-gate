@@ -1,4 +1,3 @@
-import { NotImplementedError } from "../errors.js";
 import type { ApprovalRequest, Decision, GateResult } from "../types.js";
 
 /**
@@ -12,5 +11,18 @@ import type { ApprovalRequest, Decision, GateResult } from "../types.js";
  * - It does not look at the clock.
  */
 export function checkDecision(request: ApprovalRequest, decision: Decision): GateResult {
-  throw new NotImplementedError("checkDecision", 5);
+  let requestId: unknown;
+  let approverId: unknown;
+  let verdict: unknown;
+  try {
+    ({ requestId, approverId, verdict } = decision);
+  } catch {
+    return { ok: false, reason: "wrong_request" }; // null, undefined or a getter that throws
+  }
+  // The type checks keep a missing field from matching a request or a list that is itself incomplete.
+  if (typeof requestId !== "string" || requestId !== request.id) return { ok: false, reason: "wrong_request" };
+  if (typeof approverId !== "string" || !request.approvers.includes(approverId)) {
+    return { ok: false, reason: "wrong_approver" };
+  }
+  return verdict === "approve" ? { ok: true } : { ok: false, reason: "denied" };
 }
