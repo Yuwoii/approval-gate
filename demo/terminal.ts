@@ -3,7 +3,7 @@ import { setImmediate as nextTurn } from "node:timers/promises";
 import type { ApprovalRequest, ApproverChannel, Decision } from "../src/index.js";
 import { formatRequest } from "./format.js";
 
-export type TerminalInput = Readable & { isTTY?: boolean };
+export type TerminalInput = Readable & { isTTY?: boolean; setRawMode?(on: boolean): unknown };
 
 /**
  * Asks on the terminal, one request after another. `approverId` is whatever the caller passes in: it is **not**
@@ -55,10 +55,17 @@ async function prompt(
   if (signal.aborted) onAbort();
   input.resume();
   try {
-    // A terminal hands over one waiting line per turn of the event loop. Read until several turns bring nothing.
-    for (let quiet = 0; quiet < 3; quiet = sawInput ? 0 : quiet + 1) {
-      sawInput = false;
-      await nextTurn();
+    // In line mode a terminal keeps back what was typed without Enter, and a later Enter would send it as the answer.
+    // Raw mode hands it over now.
+    input.setRawMode?.(true);
+    try {
+      // Waiting input comes in pieces, one per turn of the event loop. Read until several turns bring nothing.
+      for (let quiet = 0; quiet < 3; quiet = sawInput ? 0 : quiet + 1) {
+        sawInput = false;
+        await nextTurn();
+      }
+    } finally {
+      input.setRawMode?.(false);
     }
     if (!signal.aborted) {
       shown = true;

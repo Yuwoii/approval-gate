@@ -231,7 +231,7 @@ test("settings are read from the environment, and only the names of missing ones
   assert.deepEqual(discordSettings(env), { token: "example-token", channelId: "c1", approvers: ["1", "2"] });
   assert.throws(
     () => discordSettings({ ...env, DISCORD_CHANNEL_ID: " ", DISCORD_APPROVER_IDS: "," }),
-    { message: "missing in .env: DISCORD_CHANNEL_ID, DISCORD_APPROVER_IDS" },
+    { message: "not set: DISCORD_CHANNEL_ID, DISCORD_APPROVER_IDS. Fill in .env and use `npm run demo:discord`, which loads it" },
   );
-  assert.throws(() => discordSettings({}), /DISCORD_BOT_TOKEN, DISCORD_CHANNEL_ID, DISCORD_APPROVER_IDS$/);
+  assert.throws(() => discordSettings({}), /DISCORD_BOT_TOKEN, DISCORD_CHANNEL_ID, DISCORD_APPROVER_IDS\. /);
 });

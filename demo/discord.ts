@@ -140,7 +140,10 @@ export function discordSettings(env: Record<string, string | undefined>): Discor
   const [token, channelId, ids] = names.map((name) => env[name]?.trim() ?? "") as [string, string, string];
   const approvers = ids.split(",").map((id) => id.trim()).filter(Boolean);
   const empty = [!token, !channelId, approvers.length === 0];
-  if (empty.includes(true)) throw new Error(`missing in .env: ${names.filter((_, i) => empty[i]).join(", ")}`);
+  if (empty.includes(true)) {
+    const missing = names.filter((_, i) => empty[i]).join(", ");
+    throw new Error(`not set: ${missing}. Fill in .env and use \`npm run demo:discord\`, which loads it`);
+  }
   return { token, channelId, approvers };
 }
 

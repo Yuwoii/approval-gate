@@ -61,6 +61,46 @@ test("lines typed before the card is visible approve nothing", async () => {
   assert.deepEqual(await second, { requestId: "r2", approverId: "alice", verdict: "deny" });
 });
 
+/** Holds input back until Enter, like a terminal in line mode. Raw mode releases it. */
+function lineMode(input: PassThrough & TerminalInput) {
+  let raw = false;
+  let held = "";
+  const release = (end: number) => {
+    if (end > 0) input.write(held.slice(0, end));
+    held = held.slice(end);
+  };
+  input.setRawMode = (on) => {
+    raw = on;
+    if (raw) release(held.length);
+  };
+  return {
+    isRaw: () => raw,
+    type(keys: string) {
+      held += keys;
+      release(raw ? held.length : held.lastIndexOf("\n") + 1);
+    },
+  };
+}
+
+test("a y typed without Enter before the card is not completed by a later Enter", async () => {
+  const { input, channel, shown } = setUp();
+  const keyboard = lineMode(input);
+  keyboard.type("y");
+  const first = channel.ask(request(), never());
+  await shown(1);
+  assert.equal(keyboard.isRaw(), false, "the person cannot correct the line");
+  keyboard.type("\ny"); // the y is ahead of the next card
+  assert.equal((await first).verdict, "deny");
+  const second = channel.ask(request({ id: "r2" }), never());
+  await shown(2);
+  keyboard.type("\n");
+  assert.equal((await second).verdict, "deny");
+  const third = channel.ask(request({ id: "r3" }), never());
+  await shown(3);
+  keyboard.type("y\n");
+  assert.equal((await third).verdict, "approve");
+});
+
 test("overlapping requests are asked one after another", async () => {
   const { input, channel, cards, shown } = setUp();
   const first = channel.ask(request(), never());
