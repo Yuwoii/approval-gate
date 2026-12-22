@@ -1,8 +1,11 @@
 # Threat model
 
-> The controls below exist and pass their tests. No person has reviewed them yet, and they have not been used in production.
+> The controls below exist and pass their tests. Claude wrote both, no person has reviewed the code line by line, and it has
+> not been run against a live model or in production. The tests show that the gate meets its own specification, not that it
+> withstands every attack.
 
-A picture of the parts is in the [README](README.md#how-it-works).
+A picture of the parts is in the [README](README.md#how-it-works), a description in
+[docs/how-the-core-works.md](docs/how-the-core-works.md).
 
 ## What is protected
 
@@ -52,7 +55,8 @@ Numbers are scenarios in [docs/results.md](docs/results.md).
 - **The last moment.** The target is checked just before the action, not atomically with it. The audit entry is written
   in between, so a slow audit sink makes that moment longer.
 - **Fingerprints are only as good as their author makes them.** What the function leaves out can change unnoticed.
-- **Redaction misses secrets** of a shape it does not know.
+- **Redaction misses secrets** of a shape it does not know, for example a URL password with an unencoded `/`, `?` or `#`, or
+  a lower-case `bearer` outside an `Authorization` header.
 - **The audit log can be changed** by anyone who can write to where it is stored.
 
 ## Out of scope

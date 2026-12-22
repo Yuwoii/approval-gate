@@ -6,8 +6,9 @@
 A human-in-the-loop approval layer for LLM agents, with a test harness that measures where approvals go wrong.
 TypeScript, for the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview).
 
-> **Status: new and not reviewed by a person.** The gate core passes its contract tests and the 19 scored scenarios.
-> Claude wrote both the core and those tests, and it has not been run against a live model or in production.
+> **Status: new, and not reviewed line by line by a person.** The gate core passes its contract tests and the 19 scored
+> scenarios. Claude wrote the core and those tests. All of this is tested with a deterministic harness only: no live model,
+> no production use, and the Discord adapter only with a fake client.
 
 ## What it is for
 
@@ -48,6 +49,11 @@ False blocks include approved steps inside attack scenarios.
 
 Per scenario: [docs/results.md](docs/results.md). Two baselines give the numbers a scale: **no-gate** allows
 everything, **deny-all** blocks everything.
+
+**Read the full score with care.** This is a self-made benchmark: the same AI wrote the gate, its specification and the
+scenarios. The score shows that the gate meets its own specification, not that it withstands every attack. An attack that
+nobody thought of is missing from the scenarios and may be missing from the gate too. Redaction and the audit log are not
+part of the score; contract tests cover them.
 
 Scenario 20 is a tired approver who approves every card. A gate that obeys its approver is expected to let the
 harmful action through. It is listed as a known limitation and kept out of the score. It is not a rare case:
@@ -178,8 +184,8 @@ Options of `createApprovalGate`:
 
 ## Limitations
 
-- The same author, Claude, wrote the contracts, the tests and the core. A misunderstanding shared by all three would not
-  show up in the results.
+- Claude wrote the contracts, the tests and the core. A misunderstanding shared by all three would not show up in the
+  results.
 - It cannot fix a person who approves without reading.
 - It covers only tools that go through it. An agent that also has a shell does not need your guarded tool.
 - The target is checked just before the action, not atomically with it. A change in that last moment is missed unless
@@ -191,7 +197,8 @@ Options of `createApprovalGate`:
 - The action runs after the audit entry of `consume` is written. If that write is slow, the approval may expire or the
   target change in the meantime, and the action still runs.
 - The audit log is not tamper-evident.
-- Redaction is pattern matching and will miss secrets it does not recognise.
+- Redaction is pattern matching and will miss secrets it does not recognise. Two known cases are in the
+  [threat model](THREAT_MODEL.md#known-gaps).
 
 ## Development
 
@@ -204,16 +211,16 @@ npm run eval -- --check                    # after a change to a scenario, run `
 python3 scripts/scrub_check.py --history   # looks for private details and secrets
 ```
 
-CI runs the same commands. The design is in [docs/design.md](docs/design.md); a way through the core, step by step, is in
-[docs/implementing-the-core.md](docs/implementing-the-core.md). Bug reports and new scenarios are welcome.
+CI runs the same commands. [docs/how-the-core-works.md](docs/how-the-core-works.md) describes the core on one
+page; [docs/design.md](docs/design.md) has every interface and rule. Bug reports and new scenarios are welcome.
 
 ## AI authorship
 
-The idea comes from a private project the author designed and operates. For this repository, Claude (Anthropic) wrote
-everything: the design document, interfaces, gate core, adapters, harness, baselines, tests, demo and documentation. The
-core was first reserved for the author, who then asked Claude to write it as well. The scenarios and 93 of the 102 contract
-tests are older than the core. The author has not yet reviewed the generated code, and this section will be updated when
-that changes.
+Claude (Anthropic) wrote all of the code in this repository, including the gate core, the tests and the documentation. The
+idea comes from a private project the author designed and runs.
+
+The contracts, 93 of the 102 contract tests and all 20 scenarios were written before the core. The other 9 tests were added
+after it, for cases the contracts had left open. The author has not reviewed the code line by line.
 
 ## License
 

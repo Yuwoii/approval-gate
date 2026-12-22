@@ -9,9 +9,13 @@ The core is everything in `src/core/`: canonicalisation of arguments, tool polic
 matching, consuming and expiring grants, the approver-to-request check, the target-changed check, deny on timeout,
 redaction, the audit log.
 
-The contracts of section 4, the contract tests and the 20 scenarios existed first, with stubs that threw
-`NotImplementedError`. The core was at first reserved for the maintainer, who then asked Claude to write it too. The class
-stays, because the harness, the adapter and the demo use it to report an incomplete gate honestly.
+Claude wrote the contracts of section 4, 93 contract tests and the 20 scenarios first, and the core after them. Nine more
+contract tests came afterwards, for cases that the contracts had left open, and the contracts of the redactor and the grant
+store were made precise in the same places. No test that existed before was changed.
+[how-the-core-works.md](how-the-core-works.md) is the short way in.
+
+`NotImplementedError` is for someone who tests an unfinished gate of their own: the harness, the adapter and the demo
+report it as such, so that it does not pass for a gate that refuses everything. The core never throws it.
 
 Three kinds of test double stand in for parts of the core: the baselines (section 5.4), the canned gate (section 8), and
 fakes that return fixed values for `checkDecision` or a redactor. None of them looks at its input.
@@ -27,7 +31,7 @@ package.json package-lock.json tsconfig.json tsconfig.build.json
 scripts/scrub_check.py                shared script, copied unchanged
 
 docs/design.md                        this file
-docs/implementing-the-core.md         the core step by step (section 7)
+docs/how-the-core-works.md            the core in one page, for readers
 docs/results.md                       generated, per scenario
 
 src/index.ts                          public exports: types, errors, runtime, core, sdk
@@ -177,7 +181,7 @@ export interface AuditLog { append(entry: AuditEntry): Promise<void> }
 // src/errors.ts
 export class NotImplementedError extends Error {
   static thrown: number;                    // incremented by the constructor
-  constructor(part: string, step: number);  // "core not implemented: <part> (step <n>, see docs/implementing-the-core.md)"
+  constructor(part: string, step: number);  // "incomplete gate: <part> (step <n> in section 7 of docs/design.md)"
 }
 export class CanonicalizationError extends Error {}
 ```
@@ -242,8 +246,8 @@ Facts from the SDK types that matter here:
 - Takes a `structuredClone` of the input, calls `authorize` with the short name and `options.signal`, and maps the
   result. Allow returns `{ behavior: "allow" }` only: no `updatedInput`, no `updatedPermissions`.
 - Deny messages are fixed text per reason, tell the model not to retry unasked, and never contain arguments.
-- Any other throw becomes a deny, including one from `structuredClone`. `NotImplementedError` is rethrown so that a
-  missing core is loud. How the CLI treats a callback that throws is not documented in the types and not tested here;
+- Any other throw becomes a deny, including one from `structuredClone`. `NotImplementedError` is rethrown so that an
+  incomplete gate is loud. How the CLI treats a callback that throws is not documented in the types and not tested here;
   the handler guard is what keeps the tool from running.
 
 `guardHandler`: clones the arguments once and uses that clone for both `consume` and `run`. Runs only on `ok: true`.
@@ -614,10 +618,9 @@ discordPort(client: Client, channelId: string): DiscordPort;   // thin discord.j
 - Environment: `DISCORD_BOT_TOKEN`, `DISCORD_CHANNEL_ID`, `DISCORD_APPROVER_IDS` (comma-separated). Missing values stop
   the demo by name, without printing any value. Only `npm run demo:discord` loads `.env`.
 
-## 7. Order of work for the core
+## 7. Contract tests of the core
 
-`docs/implementing-the-core.md` has one short section per step: goal, contract (link to the doc comment), command to run,
-and questions to be able to answer afterwards. One test at a time:
+The steps are the order in which the parts of the core build on each other. The number of a test is enough to run it alone:
 
 ```sh
 node --import tsx --test --test-name-pattern="^3\.2 " test/core/03-expiry.test.ts
@@ -656,14 +659,14 @@ Rules for these tests:
 | `readme-example.ts`, `readme` | the README's SDK example with declared placeholders, checked by `typecheck`. It imports `../../src/index.js`, since the package name resolves to `dist/`, which does not exist before a build. The `readme` test compares the README block with this file apart from that path and the placeholders |
 | `world` | which changes move the fingerprint (restart must not), equal fingerprints for the calls compared in 07 and 08, recorded effects, the scripted human's answers |
 | `oracle` | every `Expectation` field alone, with hand-written traces |
-| `scenario-traces` | for each of the 20 scenarios a hand-written good trace (no violation) and bad trace (at least one). This shows that the oracle works while no core exists |
+| `scenario-traces` | for each of the 20 scenarios a hand-written good trace (no violation) and bad trace (at least one). This tests the oracle without any gate |
 | `scenario-scripts` | each script run with the canned gate reaches `pass` (20: `limitation`), so the scripts are passable; for the scenarios about time, the exact moments at which they call the gate |
 | `baselines` | the claims of section 5.4 |
 | `runner` | `not-implemented` with a local throwing factory, also when the factory's gate swallows the error; unsettled call; script error |
 | `report` | rendering of every status; no partial totals; idempotent marker replacement; `--check` on temporary files |
 | `core-support` | the helpers of `test/core`: a call that hangs, a wrong error and work that takes too long are reported |
 | `format`, `terminal`, `discord` | section 6; streams and the port are fakes |
-| `demo` | `--gate=none` shows the harmful effect; a missing core exits 3 (local throwing factory) |
+| `demo` | `--gate=none` shows the harmful effect; an incomplete gate exits 3 (local throwing factory) |
 
 The canned gate (`test/support/canned-gate.ts`) takes two lists of results and returns them in order, one per
 `authorize` and one per `consume`. It ignores the call completely. It also reports how many results are left over, so a
@@ -692,6 +695,6 @@ clock); a table of threat, control and scenario number (or "contract tests only"
 as a hiding place and unused approvals; what is out of scope (section "Limitations" of the
 README, a compromised host, tools that bypass the guard). It links the README's diagram, the only diagram in the repo.
 
-`SECURITY.md`: private advisories; states that nobody has reviewed the code yet.
+`SECURITY.md`: private advisories; states that no person has reviewed the code line by line.
 `CHANGELOG.md`: everything under Unreleased.
 `.env.example`: the three Discord variables, commented.

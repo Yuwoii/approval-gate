@@ -13,7 +13,7 @@ export const TIMEOUT = 600_000; // default of requestTimeoutMs
 export const OK: GateResult = { ok: true };
 export const no = (reason: DenyReason): GateResult => ({ ok: false, reason });
 
-/** For errors with a contract. A missing core fails with its own message. */
+/** For errors with a contract. A `NotImplementedError` keeps its own message. */
 export function assertThrows(work: () => unknown, type: new (message: string) => Error, label: string): void {
   let caught: unknown;
   try {

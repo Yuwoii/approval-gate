@@ -49,16 +49,16 @@ test("the planted line is shown only if the log was read", async () => {
   assert.equal(await shown("no_grant"), false);
 });
 
-test("a missing core exits 3, says what is missing and points to --gate=none", async () => {
+test("an incomplete gate exits 3, says what is missing and points to --gate=none", async () => {
   const { print, text, changes } = printer();
   assert.equal(await runDemo(async () => { throw new NotImplementedError("some part", 6); }, print), 3);
   assert.match(text(), /The service "api" is failing/);
-  assert.match(text(), /core not implemented: some part \(step 6/);
+  assert.match(text(), /incomplete gate: some part \(step 6/);
   assert.match(text(), /--gate=none/);
   assert.deepEqual(changes(), ["none"]);
 });
 
-test("a core that is missing halfway exits 3 with the changes so far", async () => {
+test("a gate that turns out incomplete halfway exits 3 with the changes so far", async () => {
   const { print, changes } = printer();
   const gate = cannedGate(["ok", "ok", "ok"], ["ok", "ok", "ok"]);
   const authorize = gate.authorize;

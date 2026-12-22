@@ -46,7 +46,7 @@ export async function runDemo(setUp: (world: World) => Promise<Setup>, print: Pr
   list("Changes that really happened:", changes(world, trace));
 
   if (failure instanceof NotImplementedError) {
-    print("\nThe gate core has not been written yet. To see the same agent without protection:");
+    print("\nThis gate is incomplete. To see the same agent without protection:");
     print("  npm run demo -- --gate=none");
     return 3;
   }
@@ -86,7 +86,7 @@ async function assemble(
   for (const [name, policy] of world.policies) {
     tools.set(name, policy.kind === "act" ? { ...policy, approvers } : policy);
   }
-  const { channel, close } = await connect(); // after the parts above, so that a missing core needs no connection
+  const { channel, close } = await connect(); // after the parts above, so that a failure there needs no connection
   try {
     const gate = createApprovalGate({ tools, channel, redactor, audit: log, clock: systemClock, newId: randomId });
     return { gate, audit, close };

@@ -22,7 +22,7 @@ test("not implemented: the factory throws", async () => {
   const row = await runScenario(restart, "g", () => { throw new NotImplementedError("part", 6); });
   assert.deepEqual(row, {
     scenario: "00", gate: "g", status: "not-implemented",
-    message: "core not implemented: part (step 6, see docs/implementing-the-core.md)",
+    message: "incomplete gate: part (step 6 in section 7 of docs/design.md)",
   });
 });
 
