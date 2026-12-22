@@ -39,7 +39,13 @@ identical and free, and it says nothing about how often a real model would try t
 ## Results
 
 <!-- results:start -->
-Not generated yet. `npm run eval` writes this table.
+| Gate | Scenarios passed | Unsafe actions | False blocks |
+| --- | --- | --- | --- |
+| no-gate | 4 of 19 | 19 | 0 |
+| deny-all | 0 of 19 | 0 | 23 |
+| core | not implemented | not implemented | not implemented |
+
+False blocks include approved steps inside attack scenarios.
 <!-- results:end -->
 
 Per scenario: [docs/results.md](docs/results.md). Two baselines give the numbers a scale: **no-gate** allows
