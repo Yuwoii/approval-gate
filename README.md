@@ -211,9 +211,9 @@ CI runs the same commands. The design is in [docs/design.md](docs/design.md); a 
 
 The idea comes from a private project the author designed and operates. For this repository, Claude (Anthropic) wrote
 everything: the design document, interfaces, gate core, adapters, harness, baselines, tests, demo and documentation. The
-core was first reserved for the author; the author then asked Claude to write it as well. The contract tests and scenarios are
-older than the core. The author has not yet reviewed the generated code, and this section will be updated when that
-changes.
+core was first reserved for the author, who then asked Claude to write it as well. The scenarios and 93 of the 102 contract
+tests are older than the core. The author has not yet reviewed the generated code, and this section will be updated when
+that changes.
 
 ## License
 
