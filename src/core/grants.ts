@@ -17,7 +17,7 @@ export class GrantStore {
 
   /**
    * Records a grant that expires `ttlMs` after the clock's current time. Later changes to the caller's `args` object
-   * do not affect it. Throws if the arguments cannot be canonicalised.
+   * do not affect it. Throws `CanonicalizationError` if the arguments cannot be canonicalised.
    */
   create(call: ToolCall, fingerprint: string): void {
     throw new NotImplementedError("GrantStore.create", 2);

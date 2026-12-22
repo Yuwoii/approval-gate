@@ -37,26 +37,35 @@ export interface GateOptions {
  * - Every `authorize` of an `act` tool asks anew. An existing grant never answers it.
  * - The fingerprint a grant carries was read **before** the request was shown. A change while the card is open
  *   therefore counts as a change.
- * - The timeout covers everything up to the decision, including the fingerprint. A decision that arrives when
- *   `now >= expiresAt` is too late. A fingerprint that hangs past it also ends in `timeout`, without a request.
+ * - The timeout covers everything up to the decision, including the fingerprint: `createdAt` is the time at which
+ *   `authorize` was called. A decision that arrives when `now >= expiresAt` is too late. A timeout or an abort while
+ *   the fingerprint is being read gives `timeout` or `aborted` without a request, and the signal passed to
+ *   `fingerprint` is aborted.
+ * - Once a valid approval has arrived in time, a later timeout or abort no longer changes the result.
  * - After a timeout or an abort, a late decision has no effect: no grant, no unhandled rejection. The signal passed to
  *   `ask` is aborted, and no timer is left running after any outcome.
  * - A wrong approver or wrong request ends the request. The channel is expected to filter earlier; this is the second
  *   check.
- * - The request's `args` are redacted for display. Grants use the real arguments.
+ * - The request's `args` are redacted for display. Grants and `fingerprint` use the real arguments.
  * - The call is fixed when `authorize` or `consume` is entered; later changes to the caller's objects have no effect.
  * - Concurrent requests are independent. Each gets its own id from `newId`.
  *
  * Outcomes of `consume`: `read` tools are ok without a grant. `unknown_tool`, `undeclared_args`, `bad_args` and
- * `aborted` as above, with the same precedence. Otherwise the result of the grant, using the policy's `fingerprint` for
- * the current state. `consume` does not hang on a slow target: an abort while the fingerprint is being read gives
- * `aborted`, and a fingerprint that has not settled `grantTtlMs` after the call gives `no_grant`. The grant is gone in
- * both cases, the signal passed to `fingerprint` is aborted, and no timer is left.
+ * `aborted` as above, with the same precedence and without touching any grant. Otherwise the result of the grant, using
+ * the policy's `fingerprint` for the current state. `consume` does not hang on a slow target: an abort while the
+ * fingerprint is being read gives `aborted`, and a fingerprint that has not settled `grantTtlMs` after the call gives
+ * `no_grant`. The grant is gone in both cases, the signal passed to `fingerprint` is aborted, and no timer is left.
  *
  * Audit: every `authorize` and `consume` call appends exactly one entry before it returns. If appending fails, a result
  * that would have been ok becomes `audit_error`; a refusal keeps its reason. After an `audit_error`, no usable grant
  * from that call remains, and a grant that was consumed stays consumed. An approval cannot be used before its audit
- * entry has been written. A sink that never settles blocks the call; it never lets it through.
+ * entry has been written: until then `consume` gives `no_grant`, and the grant's lifetime starts when it can be used. A
+ * sink that never settles blocks the call; it never lets it through.
+ *
+ * An entry holds the scope, tool and real arguments of the call (the audit log redacts them) and the result as it
+ * stands before the write. An `authorize` entry has a `requestId` if the channel was asked, and an `approverId` if a
+ * decision arrived in time, also when that decision was refused. All other entries, including every `consume` entry,
+ * have neither.
  *
  * Neither method rejects. A failure with no reason of its own, such as a redactor that throws, is `internal_error`. The
  * one exception is `NotImplementedError`, which passes through while the core is incomplete.
