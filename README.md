@@ -154,7 +154,8 @@ query({
 
 `channel` is anything with an `ask(request, signal)` method. The repo has a terminal one and a small Discord one in
 [`demo/`](demo/). To run the demo with Discord, copy `.env.example` to `.env`, fill it in, and run
-`npm run demo:discord`. The Discord adapter is tested against a fake client only.
+`npm run demo:discord`; like the terminal demo, it stops today because the core is missing. The Discord adapter is
+tested against a fake client only.
 
 Tool schemas should not use defaults or transforms: the handler would then receive other arguments than the person
 approved, and the call is refused.

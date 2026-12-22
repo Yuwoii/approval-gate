@@ -1,0 +1,26 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The gate core is not implemented yet: "core not implemented" is expected and not a bug.
+        Remove tokens, IDs and names before you paste anything.
+  - type: input
+    id: version
+    attributes: { label: Version, description: Git commit }
+    validations: { required: true }
+  - type: dropdown
+    id: part
+    attributes:
+      label: "Which part?"
+      options: [SDK adapter, scenarios or harness, contracts or contract tests, demo in the terminal, demo with Discord, documentation]
+    validations: { required: true }
+  - type: textarea
+    id: what
+    attributes: { label: "What happened, and what did you expect?" }
+    validations: { required: true }
+  - type: textarea
+    id: output
+    attributes: { label: Output, description: The command and what it printed, render: text }

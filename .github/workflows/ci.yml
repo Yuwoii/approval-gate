@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: typecheck + tests + build + results
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: the committed results are current
+        run: npm run eval -- --check
+
+  scrub:
+    name: no private details
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: scrub check over the tree and history
+        env:
+          SCRUB_PRIVATE_PATTERNS: ${{ secrets.SCRUB_PRIVATE_PATTERNS }}
+          # Forks and dependabot get no secrets, so the private terms are required only on main.
+          REQUIRE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.actor != 'dependabot[bot]' && '--require-private' || '' }}
+        run: python3 scripts/scrub_check.py --history $REQUIRE
+
+  core:
+    name: core contract (expected red until implemented)
+    runs-on: ubuntu-latest
+    continue-on-error: true # remove when the core is written
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run test:core
