@@ -371,7 +371,7 @@ Replaces secrets with `[REDACTED]`.
   `key=value` and `key: value` when the key contains `password`, `passwd`, `secret`, `token`, `api_key`, `apikey` or
   `private_key` (any case, `-` for `_`).
 - Only the secret is replaced; the key, the scheme and the text around it stay. After a header or a key, a value ends at the
-  next whitespace or, if it starts with a quotation mark, at the closing one. Whether those marks stay is open.
+  next whitespace or, if it starts with a quotation mark, at the closing one. Those marks stay.
 - Ordinary text stays as it is: "the token expired", "Basic training" and `/etc/secrets/readme` are unchanged.
 - `value` covers nested objects and arrays, including keys. Keys that would become equal are numbered, so that no member
   disappears. Numbers count as text when a literal is looked for. An own key named `__proto__` is kept like any other. A value
