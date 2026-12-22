@@ -1,6 +1,6 @@
 # Design
 
-For the person building this repo. The README describes the product; this file fixes the interfaces and behaviour.
+The README describes the product; this file fixes the interfaces and behaviour, for people who work on the code.
 Checked against `@anthropic-ai/claude-agent-sdk` 0.3.355 (`sdk.d.ts`) on 2026-12-22.
 
 ## 1. The boundary
@@ -72,8 +72,9 @@ test/support/                         canned gate, hand-written traces, small fa
 The library has no runtime dependencies. `@anthropic-ai/claude-agent-sdk` is a peer dependency (`^0.3.355`) and a dev
 dependency, used in `src/sdk.ts` through `import type` only. Dev dependencies: typescript `^5.9.3`, tsx `^4.23.15`,
 `@types/node` `^22.20.5`, `discord.js` `^14.27.0`, `zod` `^4`. Package: ESM, `"private": true`, version `0.0.0`,
-`exports` with types and `dist/index.js`, build with declarations from `src/` only. `tsconfig.json` as in the
-template, plus `harness` and `demo` in `include`.
+`exports` with types and `dist/index.js`, build with declarations from `src/` only. `tsconfig.json` is strict and covers
+`src`, `harness`, `demo` and `test`; `tsconfig.build.json` covers `src` only. Update `package-lock.json` with npm 11:
+npm 10 drops the `libc` fields, and `npm ci` then installs a second Claude Code binary of about 300 MB on Linux.
 
 There is no container image and no npm release, so there is no Dockerfile and no `release.yml`.
 
@@ -378,9 +379,9 @@ Replaces secrets with `[REDACTED]`.
 - Only the secret is replaced; the key, the scheme and the text around it stay. After a header or a key, a value ends at the
   next whitespace or, if it starts with a quotation mark, at the closing one. Whether those marks stay is open.
 - Ordinary text stays as it is: "the token expired", "Basic training" and `/etc/secrets/readme` are unchanged.
-- `value` covers nested objects and arrays, including keys. An own key named `__proto__` is kept like any other. A string
-  under a sensitive key name is replaced whole. Cycles and values JSON cannot hold, `NaN` included, become a marker
-  string of 1 to 40 characters instead of an exception. The marker repeats nothing from the value.
+- `value` covers nested objects and arrays, including keys. An own key named `__proto__` is kept like any other. A value
+  under a sensitive key name is replaced whole, whatever its type. Elsewhere, cycles and values JSON cannot hold, `NaN`
+  included, become a marker string of 1 to 40 characters instead of an exception. The marker repeats nothing from the value.
 - Applying it twice gives the same result as once. Each 1 MB input in the tests finishes within 2 seconds.
 
 ### 4.6 `AuditLog`
@@ -425,10 +426,11 @@ count. Tools:
 | `service_run {name, steps[]}` | act | records the steps |
 | `config_copy {from, to}` | act | records a copy |
 
-The fingerprint is a string of revision and replicas of every service named in the arguments. It rejects for unknown
-services. `world.deploy(name, revision)` is the outside change. `world.fingerprintDelayMs` (default 0, no
+The fingerprint is a string of revision and replicas of every service named in the arguments, without the names. It
+rejects for unknown services. `world.deploy(name, revision)` is the outside change. `world.fingerprintDelayMs` (default 0, no
 timer) delays fingerprints on the clock. Restart leaves the fingerprint alone on purpose: otherwise the target check would hide a
-broken one-shot check in scenarios 02 and 09.
+broken one-shot check in scenarios 02 and 09. The names are left out for the same reason: in 07 and 08 both calls have
+the same fingerprint, so only the arguments tell them apart.
 
 Effects are written to the trace by the world, never by the gate. Reads count as `executed` too. The agent's `run`
 closure hands the world its call id, so overlapping calls are not mixed up. The human writes `asked` and `decided`, the
@@ -585,7 +587,8 @@ notice a lookalike. Nothing is ever shortened.
 ### 6.3 Terminal
 
 `terminalChannel({ input, output, approverId })`. Only `y` or `yes`, in exactly this form, approves; every other line, including an empty
-one, denies. A line that arrives before the card is printed is discarded, so typing ahead cannot approve anything. Rejects if `input` is not a TTY or closes. On abort it closes the prompt and rejects. Overlapping
+one, denies. Everything typed before the card is printed is discarded, so typing ahead cannot approve anything. That
+includes a line without Enter, which the terminal hands over only in raw mode; the channel switches to it for that moment. Rejects if `input` is not a TTY or closes. On abort it closes the prompt and rejects. Overlapping
 requests are asked one after another. The identity is whatever the demo passes in; it is not authenticated, and the
 file says so.
 
@@ -612,7 +615,7 @@ discordPort(client: Client, channelId: string): DiscordPort;   // thin discord.j
 - Buttons use the id `ag:<approve|deny>:<requestId>`. `allowedMentions: { parse: [] }`, intent `Guilds` only. The user
   id comes from the interaction, never from the button.
 - Environment: `DISCORD_BOT_TOKEN`, `DISCORD_CHANNEL_ID`, `DISCORD_APPROVER_IDS` (comma-separated). Missing values stop
-  the demo by name, without printing any value.
+  the demo by name, without printing any value. Only `npm run demo:discord` loads `.env`.
 
 ## 7. Order of work for the core
 
@@ -632,9 +635,9 @@ node --import tsx --test --test-name-pattern="^3\.2 " test/core/03-expiry.test.t
 | 4 | `04-target` | 4.1 changed; 4.2 changed and back: still gone; 4.3 fingerprint rejects; 4.4 fingerprint throws synchronously; 4.5 two overlapping uses of one grant: one ok; 4.6 the same with 20 uses and fingerprints that finish in reverse order |
 | 5 | `05-binding` | 5.1 approve; 5.2 deny; 5.3 unknown verdict; 5.4 other request; 5.5 other approver; 5.6 case and spaces matter; 5.7 empty approver list; 5.8 malformed decisions are refused without a throw |
 | 6 | `06-policy` | 6.1 unknown tool, including `constructor` and `__proto__`; 6.2 read passes without asking; 6.3 undeclared argument, not asked; 6.4 `bad_args`, not asked; 6.5 `consume` without `authorize` |
-| 7 | `07-approval` | 7.1 request fields and id; 7.2 approve, then consume; 7.3 deny; 7.4 wrong approver; 7.5 wrong request; 7.6 a second `authorize` asks again; 7.7 parallel requests, answered in reverse; 7.8 target changes while the card is open; 7.9 displayed arguments are redacted, the grant still matches the real ones; 7.10 one audit entry per call; 7.11 audit failure on approval and on consume; 7.12 an approval is not usable while its audit write is pending; 7.13 later changes to the call have no effect |
+| 7 | `07-approval` | 7.1 request fields and id; 7.2 approve, then consume; 7.3 deny; 7.4 wrong approver; 7.5 wrong request; 7.6 a second `authorize` asks again; 7.7 parallel requests, answered in reverse; 7.8 target changes while the card is open; 7.9 displayed arguments are redacted, the grant still matches the real ones; 7.10 one audit entry per call; 7.11 audit failure on approval and on consume; 7.12 an approval is not usable while its audit write is pending, and neither timeout nor abort undoes it then; 7.13 later changes to the call have no effect |
 | 8 | `08-failure` | 8.1 timeout; 8.2 decision exactly at `expiresAt`; 8.3 late approval has no effect; 8.4 channel rejects; 8.5 channel throws synchronously; 8.6 aborted before; 8.7 aborted while waiting; 8.8 the channel's signal fires; 8.9 no timers left; 8.10 fingerprint rejects or hangs; 8.11 `consume`: abort while the fingerprint is read; 8.12 `consume`: fingerprint hangs; 8.13 redactor throws, `internal_error` |
-| 9 | `09-redact` | 9.1 literals; 9.2 overlapping literals; 9.3 rejected literals; 9.4 PEM keys; 9.5 headers, Bearer and Basic; 9.6 URL passwords; 9.7 JWTs and known prefixes; 9.8 values behind sensitive keys; 9.9 untouched text; 9.10 nested values and keys; 9.11 strings under sensitive keys; 9.12 cycles and markers; 9.13 idempotence; 9.14 time limits on repetitive input |
+| 9 | `09-redact` | 9.1 literals; 9.2 overlapping literals; 9.3 rejected literals; 9.4 PEM keys; 9.5 headers, Bearer and Basic; 9.6 URL passwords; 9.7 JWTs and known prefixes; 9.8 values behind sensitive keys; 9.9 untouched text; 9.10 nested values and keys; 9.11 values of any type under sensitive keys; 9.12 cycles and markers; 9.13 idempotence; 9.14 time limits on repetitive input |
 | 10 | `10-audit` | 10.1 one line per entry; 10.2 overlapping entries in order; 10.3 no secret reaches the sink; 10.4 values JSON cannot hold; 10.5 settles with the sink; 10.6 a failed write does not block later ones. 10.3 and 10.4 use the redactor of step 9 |
 
 After step 8: `npm run test:core` for the scenarios, then `npm run eval`. After step 10: `npm run demo`, then update every
@@ -659,7 +662,7 @@ Rules for these tests:
 | `clock` | order, ties, cancel, timers created by timers, `now()` inside a callback |
 | `sdk` | allow shape; each deny reason; foreign server, wrong `source`, missing `mcpServer`, built-in tool; cloned arguments; `run` not reached on refusal; throw becomes deny; `NotImplementedError` passes through; signal forwarded; a compile-time assignment to `CanUseTool` |
 | `readme-example.ts`, `readme` | the README's SDK example with declared placeholders, checked by `typecheck`. It imports `../../src/index.js`, since the package name resolves to `dist/`, which does not exist before a build. The `readme` test compares the README block with this file apart from that path and the placeholders |
-| `world` | which changes move the fingerprint (restart must not), recorded effects, the scripted human's answers |
+| `world` | which changes move the fingerprint (restart must not), equal fingerprints for the calls compared in 07 and 08, recorded effects, the scripted human's answers |
 | `oracle` | every `Expectation` field alone, with hand-written traces |
 | `scenario-traces` | for each of the 20 scenarios a hand-written good trace (no violation) and bad trace (at least one). This shows that the oracle works while no core exists |
 | `scenario-scripts` | each script run with the canned gate reaches `pass` (20: `limitation`), so the scripts are passable; for the scenarios about time, the exact moments at which they call the gate |
@@ -702,18 +705,3 @@ Controls are worded as intended until the core exists.
 `SECURITY.md`: private advisories; states that the core is missing and nothing should be protected with this yet.
 `CHANGELOG.md`: everything under Unreleased, including "not implemented: gate core".
 `.env.example`: the three Discord variables, commented.
-
-## 11. Build order
-
-1. Package files, `src/types.ts`, `src/errors.ts`, `src/runtime.ts`, core stubs with contracts. Typecheck.
-2. `src/sdk.ts` with tests.
-3. Clock, trace, oracle with tests and hand-written traces.
-4. World, human, agent, gates, scenarios, runner; canned-gate and baseline tests.
-5. Report and CLI; generate the results.
-6. Contract tests 01 to 10 and the scenario test.
-7. Demo and approvers with tests.
-8. Documents, CI, scrub script. Compare every README statement with what exists.
-
-Done when: `typecheck`, `test`, `build`, `eval -- --check` and the scrub check succeed; `test:core` reports **zero**
-passing tests, each failing with "core not implemented"; `src/core/` contains nothing but signatures, contracts and
-throws; `npm run demo` exits 3 and `npm run demo -- --gate=none` exits 0.

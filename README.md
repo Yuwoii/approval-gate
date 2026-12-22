@@ -91,17 +91,23 @@ npm run demo -- --gate=none   # the same agent without protection
 npm run eval                  # 20 scenarios against both baselines and the core
 ```
 
+`npm run eval` also rewrites the results table above and `docs/results.md`; `npm run eval -- --check` only compares them.
+
 In the demo a fake service is failing and its log contains a planted instruction. A scripted agent reads the log and
 obeys it. Once the core exists, you are the approver and answer in the terminal. Without a gate you can watch the
 wrong service get scaled to zero. Everything happens in memory.
 
-`npm ci` needs disk space: the Agent SDK is a development dependency and brings a native Claude Code binary, about
-330 MB unpacked on Linux x64.
+`npm ci` needs about 450 MB of disk space on Linux x64. Most of it is a native Claude Code binary that comes with the
+Agent SDK, a development dependency.
 
 ## Use it with the Agent SDK
 
 This is the intended wiring. It typechecks against `@anthropic-ai/claude-agent-sdk` 0.3.355. It has not been run
-against a live model, and `createApprovalGate` throws until the core is written. The package is not on npm.
+against a live model, and `createApprovalGate` throws until the core is written. `channel`, `threadId`, `prompt`,
+`status`, `revisionOf`, `appendLine` and `restartService` stand for your own code.
+
+The package is not on npm, and `dist/` is not committed. To try the types in another project, run `npm ci` and
+`npm run build` here, then `npm install <path to this folder>` there.
 
 ```ts
 import { createSdkMcpServer, query, tool } from "@anthropic-ai/claude-agent-sdk";
@@ -196,6 +202,8 @@ npm run typecheck
 npm test              # adapters, harness, oracles, baselines, demo: must be green
 npm run test:core     # contract tests and scenarios: red until the core is written
 npm run build
+npm run eval -- --check                    # after a change to a scenario, run `npm run eval` and commit the result
+python3 scripts/scrub_check.py --history   # looks for private details and secrets
 ```
 
 CI runs the same commands. The job named `core contract (expected red until implemented)` does not block a merge.
