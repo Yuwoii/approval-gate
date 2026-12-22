@@ -687,6 +687,7 @@ Rules for these tests:
 | `core-support` | the helpers of `test/core`: a call that hangs, a wrong error and work that takes too long are reported |
 | `format`, `terminal`, `discord` | section 6; streams and the port are fakes |
 | `demo` | `--gate=none` shows the harmful effect; an incomplete gate exits 3 (local throwing factory) |
+| `scrub-check` | the history scan accepts the two addresses GitHub puts into commits and reports others; skipped without git or Python 3 |
 
 The canned gate (`test/support/canned-gate.ts`) takes two lists of results and returns them in order, one per
 `authorize` and one per `consume`. It ignores the call completely. It also reports how many results are left over, so a
