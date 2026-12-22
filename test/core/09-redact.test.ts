@@ -146,7 +146,7 @@ test("9.10 nested values and keys", () => {
   assert.ok(!odd.includes(LITERAL));
 });
 
-test("9.11 a string under a sensitive key name is replaced whole", () => {
+test("9.11 a value under a sensitive key name is replaced whole", () => {
   const r = redactor();
   const output = r.value({
     password: "two words", "X-Api-Key": "a", clientSecret: "b c", nested: [{ ACCESS_TOKEN: "d", user: "alice" }],
@@ -154,6 +154,11 @@ test("9.11 a string under a sensitive key name is replaced whole", () => {
   assert.deepEqual(JSON.parse(JSON.stringify(output)), {
     password: X, "X-Api-Key": X, clientSecret: X, nested: [{ ACCESS_TOKEN: X, user: "alice" }],
   });
+  const others = { number: 12345678, boolean: true, null: null, list: ["two", 2], object: { a: "two", b: [2] }, big: 1n };
+  for (const [type, value] of Object.entries(others)) {
+    const copy = JSON.parse(JSON.stringify(r.value({ password: value, user: "alice" })));
+    assert.deepEqual(copy, { password: X, user: "alice" }, type);
+  }
 });
 
 test("9.12 cycles and values JSON cannot hold become a marker", () => {

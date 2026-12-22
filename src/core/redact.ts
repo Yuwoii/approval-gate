@@ -17,8 +17,9 @@ import type { Redactor } from "../types.js";
  *   open.
  * - Ordinary text stays as it is: "the token expired", "Basic training" and `/etc/secrets/readme` are unchanged.
  * - `value` covers nested objects and arrays, including keys. An own key named `__proto__` is kept like any other. A
- *   string under a sensitive key name is replaced whole. Cycles and values JSON cannot hold, `NaN` included, become a
- *   marker string of 1 to 40 characters instead of an exception. The marker repeats nothing from the value.
+ *   value under a sensitive key name is replaced whole, whatever its type. Elsewhere, cycles and values JSON cannot
+ *   hold, `NaN` included, become a marker string of 1 to 40 characters instead of an exception. The marker repeats
+ *   nothing from the value.
  * - Applying it twice gives the same result as once. Each 1 MB input in the tests finishes within 2 seconds.
  */
 export function createRedactor(options: { literals: readonly string[] }): Redactor {

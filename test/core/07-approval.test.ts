@@ -226,7 +226,8 @@ test("7.12 an approval cannot be used while its audit write is pending", async (
   const write = deferred<void>();
   let writes = 0;
   const s = gateSetup({ audit: { append: () => (++writes === 1 ? write.promise : Promise.resolve()) } });
-  const { result, ask } = await s.open(restart());
+  const turn = new AbortController();
+  const { result, ask } = await s.open(restart(), turn.signal);
   const state = watch(result);
   ask.answer("approve");
   await settle();
@@ -234,9 +235,12 @@ test("7.12 an approval cannot be used while its audit write is pending", async (
   assert.equal(state.settled, false, "authorize did not wait for the audit write");
   assert.deepEqual(await now(s.consume(restart())), no("no_grant"));
 
-  // The decision was in time, so a slow write does not undo it. The grant's time starts when it can be used.
+  // The decision was in time, so neither the timeout nor an abort undoes it. The grant's time starts when it can be used.
   await s.clock.advance(TIMEOUT);
-  assert.equal(state.settled, false);
+  assert.equal(state.settled, false, "the timeout ended the call");
+  turn.abort();
+  await settle();
+  assert.equal(state.settled, false, "the abort ended the call");
   write.resolve();
   assert.deepEqual(await now(result), OK);
   await s.clock.advance(TTL - 1);
