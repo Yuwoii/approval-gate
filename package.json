@@ -1,0 +1,38 @@
+{
+  "name": "approval-gate",
+  "version": "0.0.0",
+  "description": "Human approval for LLM agent actions, with a harness that measures where approvals go wrong. The gate core is not implemented yet.",
+  "license": "MIT",
+  "author": "Yuwoii",
+  "repository": { "type": "git", "url": "https://github.com/Yuwoii/approval-gate.git" },
+  "type": "module",
+  "private": true,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test \"test/unit/**/*.test.ts\"",
+    "test:core": "node --import tsx --test \"test/core/**/*.test.ts\"",
+    "build": "tsc -p tsconfig.build.json",
+    "eval": "node --import tsx harness/cli.ts",
+    "demo": "node --import tsx demo/main.ts",
+    "demo:discord": "node --env-file=.env --import tsx demo/main.ts --approver=discord"
+  },
+  "peerDependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.355"
+  },
+  "devDependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.355",
+    "@types/node": "^22.20.5",
+    "discord.js": "^14.27.0",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3",
+    "zod": "^4"
+  }
+}

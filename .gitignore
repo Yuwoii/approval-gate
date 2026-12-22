@@ -1,0 +1,13 @@
+# Secrets: never commit a real env file or any backup of one.
+.env
+.env.*
+*.env
+!.env.example
+
+# Build / tooling output
+node_modules/
+dist/
+coverage/
+npm-debug.log*
+*.tgz
+.DS_Store
