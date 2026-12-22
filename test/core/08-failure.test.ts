@@ -259,3 +259,15 @@ test("8.13 a redactor that throws is an internal error", async () => {
   assert.equal(s.entries.length, 1, "one entry per call");
   assert.equal(s.clock.pending, 0, "timers left");
 });
+
+test("8.14 a late timer does not make an answer count", async () => {
+  // A busy process: the time is over, but no timer has fired yet.
+  let time = 0;
+  const s = gateSetup({ clock: { now: () => time, setTimer: () => () => {} } });
+  const { result, ask } = await s.open(restart());
+  time = TIMEOUT;
+  ask.answer("approve");
+  assert.deepEqual(await now(result), no("timeout"));
+  assert.equal(ask.signal.aborted, true);
+  assert.deepEqual(await now(s.consume(restart())), no("no_grant"));
+});

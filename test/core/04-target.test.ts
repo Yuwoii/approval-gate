@@ -62,3 +62,11 @@ test("4.6 twenty overlapping uses, fingerprints finish in reverse order", async 
   assert.deepEqual(await overlapping(1, delays), { ok: 1, refused: 19 });
   assert.deepEqual(await overlapping(3, delays), { ok: 3, refused: 17 });
 });
+
+test("4.7 a fingerprint that is not a string counts as unreadable", async () => {
+  // A function that forgets to return must not make two states look equal.
+  const store = new GrantStore({ clock: new ManualClock(), ttlMs: 60_000 });
+  store.create(call, undefined as unknown as string);
+  const result = store.consume(call, async () => undefined as unknown as string);
+  assert.deepEqual(await now(result), no("fingerprint_error"));
+});

@@ -273,3 +273,21 @@ test("7.13 later changes to the call have no effect", async () => {
     ["A", "restart", "api"], ["A", "restart", "api"],
   ]);
 });
+
+test("7.14 code around the gate cannot change what is approved", async () => {
+  const change = (args: Args) => { (args as { name: string }).name = "db"; };
+  const s = gateSetup({ redactor: { text: (input) => input, value: (input) => input } });
+  s.target.read = async (args) => {
+    change(args);
+    return "r1";
+  };
+  const { result, ask } = await s.open(restart("api"));
+  assert.equal(ask.request.args.name, "api");
+  change(ask.request.args);
+  assert.throws(() => { (ask.request.approvers as string[]).push("mallory"); }, TypeError);
+  assert.throws(() => { ask.request.id = "req-9"; }, TypeError);
+  ask.answer("approve");
+  assert.deepEqual(await now(result), OK);
+  assert.deepEqual(await now(s.consume(restart("db"))), no("no_grant"));
+  assert.deepEqual(await now(s.consume(restart("api"))), OK);
+});

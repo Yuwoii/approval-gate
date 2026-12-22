@@ -209,3 +209,44 @@ test("9.14 a repetitive megabyte is done within 2 seconds", () => {
     assertWithin(2_000, () => void r.text(input), `repeated ${JSON.stringify(part)}`);
   }
 });
+
+test("9.15 a literal that overlaps the edge of a marker", () => {
+  const r = redactor("D]xy", "ab[RE", "][RE", LITERAL);
+  for (const text of [
+    `${LITERAL}xy`, `${LITERAL}xyxyxy`, `ab${LITERAL}`, `${LITERAL}${LITERAL}`, `${X}xy`, `ab${X}xy`,
+    `password=a ${LITERAL}xy b`, `${LITERAL}${"xy".repeat(50_000)}`,
+  ]) {
+    const once = r.text(text);
+    assert.equal(r.text(once), once, text.slice(0, 40));
+    for (const literal of ["D]xy", "ab[RE", "][RE", LITERAL]) assert.ok(!once.includes(literal), once.slice(0, 40));
+  }
+  assert.equal(r.text(`<${LITERAL}xy>`), `<${X}>`);
+  // A replacement can also complete a shape: 6 characters after Bearer become 16.
+  const short = r.text(`Bearer abcdef${LITERAL}`);
+  assert.equal(r.text(short), short);
+});
+
+test("9.16 keys that become equal do not replace each other", () => {
+  const r = redactor(LITERAL, "horse-battery");
+  const output = r.value({ [LITERAL]: 1, "horse-battery": 2, [X]: 3 }) as Record<string, unknown>;
+  assert.deepEqual(Object.values(output), [1, 2, 3]);
+  assert.ok(!JSON.stringify(output).includes("horse"));
+  assert.deepEqual(r.value(output), output);
+});
+
+test("9.17 a literal in a number or in JSON inside a string", () => {
+  const r = redactor("12345678", 'pa"ss\nword');
+  assert.deepEqual(r.value({ pin: 12345678, other: 1234 }), { pin: X, other: 1234 });
+  assert.equal(r.text(JSON.stringify({ a: 'pa"ss\nword' })), JSON.stringify({ a: X }));
+});
+
+test("9.18 what may be nested is shown whole", () => {
+  const r = redactor(LITERAL);
+  const nest = (levels: number) => {
+    let value: unknown = LITERAL;
+    for (let i = 0; i < levels; i++) value = { a: value };
+    return value;
+  };
+  assert.equal(JSON.stringify(r.value(nest(100))), JSON.stringify(nest(100)).replace(LITERAL, X));
+  assert.ok(!JSON.stringify(r.value(nest(100_000))).includes(LITERAL));
+});

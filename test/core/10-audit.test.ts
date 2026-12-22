@@ -136,3 +136,23 @@ test("10.6 one failed write does not block later ones", async () => {
   writes[2]!.resolve();
   await now(third);
 });
+
+test("10.7 later changes to an entry do not reach its line", async () => {
+  const { writes, sink } = slowSink();
+  const { log } = setup(identity, sink);
+  watch(log.append(entry("api")));
+  const second = entry("db");
+  watch(log.append(second));
+  (second.args as { name: string }).name = "web";
+  await settle();
+  writes[0]!.resolve();
+  await settle();
+  assert.equal(JSON.parse(writes[1]!.line).args.name, "db");
+});
+
+test("10.8 Unicode line separators are escaped", async () => {
+  const { lines, log } = setup();
+  await now(log.append(entry("a\u2028b\u2029c\u0085d")));
+  assert.doesNotMatch(lines[0]!, /[\u0085\u2028\u2029]/);
+  assert.equal(JSON.parse(lines[0]!).args.name, "a\u2028b\u2029c\u0085d");
+});
