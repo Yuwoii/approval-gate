@@ -8,3 +8,7 @@ updates:
     schedule: { interval: monthly }
     groups:
       npm-deps: { patterns: ["*"] }
+    ignore:
+      # The types follow the oldest supported Node version, so that newer APIs do not pass the typecheck.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
