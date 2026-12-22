@@ -3,7 +3,7 @@ import { createApprovalGate, type ApprovalGate, type GateOptions, type GateResul
 export type GateFactory = (options: GateOptions) => ApprovalGate;
 
 /** Gives the same answer to everything, without looking at the call. */
-const always = (result: GateResult): GateFactory => () => ({
+const always = (result: GateResult) => (_options?: GateOptions): ApprovalGate => ({
   authorize: async () => result,
   consume: async () => result,
 });

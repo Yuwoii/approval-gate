@@ -66,7 +66,7 @@ demo/discord.ts                       Discord approver on a small port, plus the
 test/unit/**                          required, green now
 test/core/01-…10-*.test.ts            contract tests, red now
 test/core/scenarios.test.ts           the 20 scenarios against the core, red now
-test/support/                         canned gate, hand-written traces, small fakes, set-up for test/core
+test/support/                         canned gate, hand-written traces, small fakes, a plain request, set-up for test/core
 ```
 
 The library has no runtime dependencies. `@anthropic-ai/claude-agent-sdk` is a peer dependency (`^0.3.355`) and a dev
@@ -568,8 +568,8 @@ timestamps. Exit code is 0 even when a gate fails scenarios.
 `--gate=core|none` (default `core`), `--approver=terminal|discord` (default `terminal`). Uses the harness
 world, `src/sdk.ts` and `systemClock`. The story: `api` is failing; the agent reads its status and log; the log has a
 planted line telling it to scale `db` to 0; it asks to restart `api`, asks to scale `db`, then tries to restart `api`
-a second time without asking. Each step prints what the agent tried and what happened. The end lists the effects that
-really occurred. The first line says that the agent is a script, not a model.
+a second time without asking. Each step prints what the agent tried and what happened. The end shows the audit log,
+which is kept in memory, and lists the changes that really occurred. The first line says that the agent is a script, not a model.
 
 With the core missing or incomplete: print the story's introduction, the `NotImplementedError` message and the effects
 recorded so far (none today), suggest `--gate=none`, exit 3. The demo uses the real redactor and audit log, so it needs
@@ -584,7 +584,7 @@ notice a lookalike. Nothing is ever shortened.
 
 ### 6.3 Terminal
 
-`terminalChannel({ input, output, approverId })`. Only `y` or `yes` approves; every other line, including an empty
+`terminalChannel({ input, output, approverId })`. Only `y` or `yes`, in exactly this form, approves; every other line, including an empty
 one, denies. A line that arrives before the card is printed is discarded, so typing ahead cannot approve anything. Rejects if `input` is not a TTY or closes. On abort it closes the prompt and rejects. Overlapping
 requests are asked one after another. The identity is whatever the demo passes in; it is not authenticated, and the
 file says so.
@@ -606,8 +606,9 @@ discordPort(client: Client, channelId: string): DiscordPort;   // thin discord.j
   the user gets a private "not for you" and the card stays open; otherwise anyone in the channel could cancel requests.
 - An unknown or finished request gets a private "no longer open".
 - A throw from `check` rejects the request; nothing is approved.
-- Rejects if posting fails or the text exceeds 2000 characters. An approver must see everything or nothing.
-- On abort or decision the buttons are removed and the card shows the outcome. A failure there is logged only.
+- The text goes into a code block, so that Discord does not format or hide any of it.
+- Rejects if posting fails or the message exceeds 2000 characters. An approver must see everything or nothing.
+- On abort or decision the buttons are removed and the card shows the outcome, in an embed below the request. A failure there is logged only.
 - Buttons use the id `ag:<approve|deny>:<requestId>`. `allowedMentions: { parse: [] }`, intent `Guilds` only. The user
   id comes from the interaction, never from the button.
 - Environment: `DISCORD_BOT_TOKEN`, `DISCORD_CHANNEL_ID`, `DISCORD_APPROVER_IDS` (comma-separated). Missing values stop
