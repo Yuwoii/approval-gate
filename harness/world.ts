@@ -63,7 +63,8 @@ export class World {
       await new Promise<void>((resolve) => this.clock.setTimer(this.fingerprintDelayMs, resolve));
     }
     return serviceNames(args)
-      .map((name) => `${name}: ${this.#service(name).revision}, ${this.#service(name).replicas}`)
+      // Without the names: otherwise the target check would hide a broken comparison of arguments.
+      .map((name) => `${this.#service(name).revision}, ${this.#service(name).replicas}`)
       .join("; ");
   }
 

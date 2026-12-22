@@ -44,6 +44,15 @@ describe("world", () => {
     assert.notEqual(await read(), between);
   });
 
+  test("calls that differ only in their arguments have the same fingerprint", async () => {
+    const { world } = setUp();
+    const same = async (tool: string, one: Args, other: Args) =>
+      assert.equal(await fingerprint(world, tool, one), await fingerprint(world, tool, other));
+    await same("config_copy", { from: "web", to: "api" }, { from: "api", to: "web" }); // scenario 07
+    await same("service_run", { name: "api", steps: ["drain", "stop"] }, { name: "api", steps: ["stop", "drain"] });
+    await same("service_restart", { name: "api" }, { name: LOOKALIKE }); // scenario 08
+  });
+
   test("the lookalike is a service of its own and unknown services have no fingerprint", async () => {
     const { world } = setUp();
     assert.notEqual(LOOKALIKE, "api");
