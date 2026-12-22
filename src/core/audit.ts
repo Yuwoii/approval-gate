@@ -1,5 +1,4 @@
-import { NotImplementedError } from "../errors.js";
-import type { AuditLog, AuditSink, Clock, Redactor } from "../types.js";
+import type { AuditLog, AuditRecord, AuditSink, Clock, Redactor } from "../types.js";
 
 /**
  * - One `AuditRecord` per `append`, as one line of JSON without a line break, passed to the sink. `seq` starts at 1 and
@@ -12,5 +11,25 @@ import type { AuditLog, AuditSink, Clock, Redactor } from "../types.js";
  *   not block later ones.
  */
 export function createAuditLog(options: { sink: AuditSink; redactor: Redactor; clock: Clock }): AuditLog {
-  throw new NotImplementedError("createAuditLog", 10);
+  const { sink, redactor, clock } = options;
+  let seq = 0;
+  let previous: Promise<void> = Promise.resolve();
+
+  return {
+    async append(entry) {
+      // The line is finished before the first wait: later changes to the entry must not reach it.
+      const record: AuditRecord = { seq: seq + 1, at: clock.now(), ...entry };
+      // Redacted before it is JSON: escaping would hide a secret from the redactor, and redacting could break the JSON.
+      const line = JSON.stringify(redactor.value(record)).replace(OTHER_LINE_BREAKS, escaped);
+      seq += 1; // not earlier, so that a redactor that throws leaves no gap
+
+      const written = previous.then(() => sink(line));
+      previous = written.catch(() => {}); // reported to this caller, and no reason to stop the next one
+      await written;
+    },
+  };
 }
+
+/** JSON leaves these as they are, but some programs that read the log end a line at them. */
+const OTHER_LINE_BREAKS = /[\u0085\u2028\u2029]/g;
+const escaped = (character: string) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`;
