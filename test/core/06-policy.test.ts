@@ -56,3 +56,12 @@ test("6.5 consume without authorize is refused", async () => {
   assert.deepEqual(await now(consume({ scope: "A", tool: "scale", args: {} })), no("no_grant"));
   assert.equal(asks.length, 0, "consume asked somebody");
 });
+
+test("6.6 hidden and symbol keys are undeclared arguments too", async () => {
+  const s = gateSetup();
+  const hidden = Object.defineProperty({ name: "api" }, "force", { value: true });
+  for (const args of [hidden, { name: "api", [Symbol("force")]: true }]) {
+    assert.deepEqual(await now(s.authorize({ scope: "A", tool: "restart", args })), no("undeclared_args"));
+  }
+  assert.equal(s.asks.length, 0, "somebody was asked");
+});

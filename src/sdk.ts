@@ -50,6 +50,9 @@ export function makeCanUseTool(options: { gate: ApprovalGate; scope: string; ser
 /**
  * Wraps a tool handler so that `run` is reached only with a valid approval. This is the check that counts: the SDK can
  * approve a call without ever invoking `canUseTool`.
+ *
+ * Calls do not wait for each other. If two handlers change the same target, run them one after another: two approved
+ * calls that overlap both pass the target check.
  */
 export function guardHandler<A extends Record<string, unknown>, R>(options: {
   gate: ApprovalGate;

@@ -250,3 +250,97 @@ test("9.18 what may be nested is shown whole", () => {
   assert.equal(JSON.stringify(r.value(nest(100))), JSON.stringify(nest(100)).replace(LITERAL, X));
   assert.ok(!JSON.stringify(r.value(nest(100_000))).includes(LITERAL));
 });
+
+test("9.19 a sensitive key in JSON that is escaped once or more", () => {
+  const r = redactor();
+  for (const secret of ["S3CRETxy", "two words", 'quo"te', "back\\slash\\", 'both\\"']) {
+    const json = (password: string) => JSON.stringify({ user: "bob", password, port: 1 });
+    let input = json(secret);
+    let expected = json(X);
+    for (let depth = 0; depth <= 3; depth++) {
+      assert.equal(r.text(input), expected, `${JSON.stringify(secret)}, depth ${depth}`);
+      input = JSON.stringify({ body: input });
+      expected = JSON.stringify({ body: expected });
+    }
+  }
+  // Without an end, everything after the opening quote is hidden.
+  assert.equal(r.text('{\\"password\\":\\"abc def'), `{\\"password\\":\\"${X}`);
+});
+
+test("9.20 credentials in structured arguments", () => {
+  const r = redactor();
+  for (const key of ["Authorization", "authorization", "Proxy-Authorization", "Cookie", "set-cookie"]) {
+    assert.deepEqual(r.value({ headers: { [key]: "Basic abc", Host: "a" } }), { headers: { [key]: X, Host: "a" } });
+  }
+  assert.deepEqual(
+    r.value({ env: [{ name: "DB_PASSWORD", value: "abc" }, { Key: "api-key", Value: 7 }, { key: "Cookie", value: "a=b" }] }),
+    { env: [{ name: "DB_PASSWORD", value: X }, { Key: "api-key", Value: X }, { key: "Cookie", value: X }] },
+  );
+  const plain = { env: [{ name: "PORT", value: "80" }], authorizationMode: "none" };
+  assert.deepEqual(r.value(plain), plain);
+  for (const json of ['{"Authorization":"Bearer abc"}', "{'authorization': 'basic abc'}", '{\\"Authorization\\":\\"Bearer abc\\"}']) {
+    const output = r.text(json);
+    assert.ok(output.includes(X) && !output.includes("abc"), output);
+    assert.equal(r.text(output), output);
+  }
+});
+
+test("9.21 no rest of a value stays behind its marker", () => {
+  const r = redactor();
+  const cases: [string, string][] = [
+    ['password=""S3CRETxy retries=3', `password=${X} retries=3`],
+    ["password='ab'S3CRETxy retries=3", `password=${X} retries=3`],
+    [`password='ab'"cd" retries=3`, `password=${X} retries=3`],
+    ["password := S3CRETxy retries=3", `password := ${X} retries=3`],
+    ["password == S3CRETxy retries=3", `password == ${X} retries=3`],
+    ["'password' => 'S3CRETxy', 'retries' => 3", `'password' => '${X}', 'retries' => 3`],
+    // What ends a quoted value stays visible.
+    ['{"password":"ab","name":"db"}', `{"password":"${X}","name":"db"}`],
+    [`sh -c 'login password="ab"' db`, `sh -c 'login password="${X}"' db`],
+    ['password="ab"; restart db', `password="${X}"; restart db`],
+    ['password="" retries=3', 'password="" retries=3'],
+  ];
+  for (const [input, expected] of cases) {
+    assert.equal(r.text(input), expected);
+    assert.equal(r.text(expected), expected);
+  }
+});
+
+test("9.22 a huge array without elements becomes a marker", () => {
+  const input = [1];
+  input.length = 2 ** 32 - 1;
+  let output: unknown;
+  assertWithin(2_000, () => { output = redactor().value({ a: input, b: [1, 2] }); }, "sparse array");
+  const { a, b } = output as { a: unknown; b: unknown };
+  assert.ok(typeof a === "string" && a.length <= 40, String(a).slice(0, 40));
+  assert.deepEqual(b, [1, 2]);
+});
+
+test("9.23 details of shapes, literals and values", () => {
+  const r = redactor(LITERAL);
+  assert.equal(r.text("postgres://app:p@ss@db.example.com/x"), `postgres://app:${X}@db.example.com/x`);
+  assert.equal(r.text('secret="a\\" b" retries=3'), `secret="${X}" retries=3`);
+  assert.equal(r.text('{"password": "a b", "on": true}'), `{"password": "${X}", "on": true}`);
+  assert.equal(redactor('pa\\"ss').text('my pa"ss here'), `my ${X} here`);
+
+  let calls = 0;
+  const output = r.value({ get name() { calls += 1; return LITERAL; } }) as { name: unknown };
+  assert.equal(calls, 0, "a getter was run");
+  assert.equal(typeof output.name, "string");
+
+  let deep: unknown = LITERAL;
+  for (let i = 0; i < 200; i++) deep = [deep];
+  assert.equal(JSON.stringify(r.value(deep)), JSON.stringify(deep).replace(LITERAL, X), "200 levels, as the gate accepts");
+});
+
+test("9.24 a repetitive megabyte of the newer shapes is done within 2 seconds", () => {
+  const r = redactor();
+  for (const part of [
+    "\\", '\\"', "a\\", 'password\\"', 'password=\\"', 'password=""', "password=''a ", 'password:="', "=>", "password=>",
+    'authorization\\"', 'password=\\\\\\"\\"',
+  ]) {
+    const input = part.repeat(Math.ceil(1_000_000 / part.length));
+    assertWithin(2_000, () => void r.text(input), `repeated ${JSON.stringify(part)}`);
+    assertWithin(2_000, () => void r.text(`password="${input}`), `the same after a quote ${JSON.stringify(part)}`);
+  }
+});

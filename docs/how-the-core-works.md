@@ -20,11 +20,12 @@ side effect, and never asks anyone. What connects the two is a *grant*: permissi
 
 Steps 3 and 4 share one time limit and end early on an abort. An answer after that has no effect.
 
-`consume` repeats steps 1 and 2, takes the matching grant, reads the fingerprint again, compares, writes its audit entry
-and returns. The handler runs only if the result is ok.
+`consume` repeats steps 1 and 2, takes the matching grant, reads the fingerprint again, compares and writes its audit entry.
+That write can take long, so it then checks the abort, the grant's lifetime and the fingerprint once more. The handler
+runs only if the result is ok.
 
-A tool of kind `read` passes both calls without a question or a grant. Every call, also a refused one, leaves one audit
-entry. Every error ends in a refusal.
+A tool of kind `read` passes both calls without a question or a grant. Every call, also a refused one, leaves an audit
+entry. If a call is refused after its entry said ok, a second entry says so. Every error ends in a refusal.
 
 ## The parts
 
@@ -39,12 +40,12 @@ entry. Every error ends in a refusal.
 
 ## What it does not do
 
-- Between the fingerprint check in `consume` and the action, the target can still change. The audit entry is written in
-  that gap, so a slow sink makes it longer.
+- Between the last fingerprint check in `consume` and the action, the target can still change. Two approved calls that
+  run at the same time both pass the check, even if the first one changes the target.
 - Nothing links a grant to one particular tool call of the SDK, because the handler gets no documented call id. An
   identical call in the same scope can use the grant.
 - The redactor knows the values you configure and some typical shapes. It misses, for example, a URL password that contains
-  an unencoded `/`, `?` or `#`, and a lower-case `bearer` outside an `Authorization` header.
+  an unencoded `/`, `?` or `#`, and a password given as `--password x`.
 
 More: [known gaps](../THREAT_MODEL.md#known-gaps) and [limitations](../README.md#limitations).
 

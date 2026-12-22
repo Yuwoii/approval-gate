@@ -2,9 +2,10 @@ import { CanonicalizationError } from "../errors.js";
 import type { Clock, GateResult, ToolCall } from "../types.js";
 import { canonicalize } from "./canonical.js";
 
-interface Grant {
-  fingerprint: string;
-  expiresAt: number;
+/** A grant that has been taken out of the store. */
+export interface Grant {
+  readonly fingerprint: string;
+  readonly expiresAt: number;
 }
 
 /**
@@ -50,18 +51,31 @@ export class GrantStore {
    * - Arguments that cannot be canonicalised: `bad_args`. No grant is affected.
    */
   async consume(call: ToolCall, currentFingerprint: () => Promise<string>): Promise<GateResult> {
-    let key: string;
+    let grant: Grant | undefined;
     try {
-      key = keyOf(call);
+      grant = this.take(call);
     } catch (error) {
       if (error instanceof CanonicalizationError) return { ok: false, reason: "bad_args" };
       throw error;
     }
+    return grant ? this.check(grant, currentFingerprint) : { ok: false, reason: "no_grant" };
+  }
 
-    // Taken out before the first wait, and never put back: a call that overlaps this one finds nothing.
-    const grant = this.#take(key);
-    if (!grant) return { ok: false, reason: "no_grant" };
+  /**
+   * The first half of `consume`. Removes the newest valid grant for the call and never puts it back, so a call that
+   * overlaps this one finds nothing. Throws `CanonicalizationError` if the arguments cannot be canonicalised.
+   */
+  take(call: ToolCall): Grant | undefined {
+    const key = keyOf(call);
+    const grants = this.#grants.get(key) ?? [];
+    let grant = grants.pop();
+    while (grant && !this.#isLive(grant)) grant = grants.pop();
+    if (grants.length === 0) this.#grants.delete(key);
+    return grant;
+  }
 
+  /** The second half: does a grant that was taken still hold? Can be asked again for the same grant. */
+  async check(grant: Grant, currentFingerprint: () => Promise<string>): Promise<GateResult> {
     let current: unknown;
     try {
       current = await currentFingerprint();
@@ -71,14 +85,6 @@ export class GrantStore {
     if (!this.#isLive(grant)) return { ok: false, reason: "no_grant" }; // reading may have taken long
     if (typeof current !== "string") return { ok: false, reason: "fingerprint_error" };
     return current === grant.fingerprint ? { ok: true } : { ok: false, reason: "target_changed" };
-  }
-
-  #take(key: string): Grant | undefined {
-    const grants = this.#grants.get(key) ?? [];
-    let grant = grants.pop();
-    while (grant && !this.#isLive(grant)) grant = grants.pop();
-    if (grants.length === 0) this.#grants.delete(key);
-    return grant;
   }
 
   #isLive(grant: Grant): boolean {

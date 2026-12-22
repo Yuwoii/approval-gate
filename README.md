@@ -190,14 +190,16 @@ Options of `createApprovalGate`:
 - It covers only tools that go through it. An agent that also has a shell does not need your guarded tool.
 - The target is checked just before the action, not atomically with it. A change in that last moment is missed unless
   the target system itself supports conditional updates.
+- Two approved calls that run in parallel both pass that check, even if the first one changes the target. If your handlers
+  share a target, run them one after another.
 - An argument that looks like a secret is shown to the approver as `[REDACTED]`, with a note. A manipulated agent could
   use that to hide something. Deny when the hidden part matters.
 - An approved call that never runs leaves an approval that the same call in the same conversation can use until it expires.
 - Approvals live in the memory of one process. A restart drops them, and several processes do not share them.
-- The action runs after the audit entry of `consume` is written. If that write is slow, the approval may expire or the
-  target change in the meantime, and the action still runs.
+- `consume` checks the target before and after it writes its audit entry, so `fingerprint` runs twice per action. If the
+  second check fails, the log has an ok entry followed by a refusal.
 - The audit log is not tamper-evident.
-- Redaction is pattern matching and will miss secrets it does not recognise. Two known cases are in the
+- Redaction is pattern matching and will miss secrets it does not recognise. Known cases are in the
   [threat model](THREAT_MODEL.md#known-gaps).
 
 ## Development
@@ -219,8 +221,9 @@ page; [docs/design.md](docs/design.md) has every interface and rule. Bug reports
 Claude (Anthropic) wrote all of the code in this repository, including the gate core, the tests and the documentation. The
 idea comes from a private project the author designed and runs.
 
-The contracts, 93 of the 102 contract tests and all 20 scenarios were written before the core. The other 9 tests were added
-after it, for cases the contracts had left open. The author has not reviewed the code line by line.
+The contracts, 93 of the 124 contract tests and all 20 scenarios were written before the core. Of the other 31 tests, 9
+were added with it, for cases the contracts had left open, and 22 after a review by Claude that found defects and test
+gaps. The author has not reviewed the code line by line.
 
 ## License
 

@@ -7,19 +7,24 @@ import { MAX_DEPTH } from "./canonical.js";
  * - Literals: every occurrence of a configured value, also when one literal contains another or two occurrences
  *   overlap. No part of any of them remains. Construction throws `RangeError` for a literal shorter than 4 characters
  *   or contained in `[REDACTED]`.
- * - Shapes: PEM private keys (whole block); the value after `Authorization: Bearer` or `Authorization: Basic`, and
- *   after `Bearer` or `Basic` anywhere if it is 16 or more characters without a space; the password in
- *   `scheme://user:pass@host`; JWTs; tokens starting `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`, `sk-ant-`,
- *   `xoxb-`, `xoxp-`; the value in `key=value` and `key: value` when the key contains `password`, `passwd`, `secret`,
- *   `token`, `api_key`, `apikey` or `private_key` (any case, `-` for `_`).
+ * - Shapes: PEM private keys (whole block); the value after `Authorization: Bearer` or `Authorization: Basic` (any
+ *   case, also with quotation marks as in JSON), and after `Bearer` or `Basic` anywhere if it is 16 or more characters
+ *   without a space; the password in `scheme://user:pass@host`; JWTs; tokens starting `ghp_`, `gho_`, `ghu_`, `ghs_`,
+ *   `ghr_`, `github_pat_`, `sk-ant-`, `xoxb-`, `xoxp-`; the value in `key=value` and `key: value` when the key contains
+ *   `password`, `passwd`, `secret`, `token`, `api_key`, `apikey` or `private_key` (any case, `-` for `_`). `:=`, `==`
+ *   and `=>` count as separators too.
  * - Only the secret is replaced; the key, the scheme and the text around it stay. After a header or a key, a value ends
- *   at the next whitespace or, if it starts with a quotation mark, at the closing one. Those marks stay.
+ *   at the next whitespace or, if it starts with a quotation mark, at the closing one. Those marks stay. In JSON inside a
+ *   string the marks are escaped, once or more often; that makes no difference. If text follows the closing mark
+ *   directly, as in `"ab"cd`, everything up to the next whitespace is replaced, marks included.
  * - Ordinary text stays as it is: "the token expired", "Basic training" and `/etc/secrets/readme` are unchanged.
  * - `value` covers nested objects and arrays, including keys. Keys that would become equal are numbered, so that no
- *   member disappears. Numbers count as text when a literal is looked for. An own key named `__proto__` is kept like any
- *   other. A value under a sensitive key name is replaced whole, whatever its type. Elsewhere, cycles and values JSON
- *   cannot hold, `NaN` included, become a marker string of 1 to 40 characters instead of an exception. The marker
- *   repeats nothing from the value.
+ *   member disappears. Numbers count as text when a literal is looked for. An own key named `__proto__` is kept like
+ *   any other. A value under a sensitive key name is replaced whole, whatever its type. Here `authorization`,
+ *   `proxy-authorization`, `cookie` and `set-cookie` are sensitive too, and a member `value` is if a member `name` or
+ *   `key` beside it holds a sensitive name. A sparse array becomes a marker. Elsewhere, cycles and values JSON cannot
+ *   hold, `NaN` included, become a marker string of 1 to 40 characters instead of an exception. The marker repeats
+ *   nothing from the value.
  * - Applying it twice gives the same result as once, also with a literal that overlaps the edge of `[REDACTED]`: it is
  *   hidden together with that marker. Text built so that every replacement completes another secret may become one
  *   marker as a whole. Each 1 MB input in the tests finishes within 2 seconds.
@@ -53,6 +58,8 @@ export function createRedactor(options: { literals: readonly string[] }): Redact
     const inside = [...ancestors, input];
 
     if (Array.isArray(input)) {
+      // Only what is there is counted: walking a huge length would block the process.
+      if (Object.keys(input).length < input.length) return text("[sparse array]");
       const items: unknown[] = [];
       for (let i = 0; i < input.length; i++) items.push(value(dataProperty(input, i), inside));
       return items;
@@ -60,6 +67,10 @@ export function createRedactor(options: { literals: readonly string[] }): Redact
     const prototype = Object.getPrototypeOf(input);
     if (prototype !== Object.prototype && prototype !== null) return text("[unsupported]");
 
+    const namesSecret = Object.keys(input).some((key) => {
+      const member = /^(?:name|key)$/i.test(key) ? dataProperty(input, key) : undefined;
+      return typeof member === "string" && isSensitive(member);
+    });
     const output = new Map<string, unknown>();
     let copies = 1;
     for (const key of Object.keys(input)) {
@@ -70,7 +81,7 @@ export function createRedactor(options: { literals: readonly string[] }): Redact
         if (text(name) !== name) throw new Error("a literal prevents numbering of redacted keys");
       }
       const member = dataProperty(input, key);
-      if (SENSITIVE.test(key)) output.set(name, MARK);
+      if (isSensitive(key) || (namesSecret && /^value$/i.test(key))) output.set(name, MARK);
       else output.set(name, member === undefined ? undefined : value(member, inside)); // JSON leaves it out as well
     }
     return Object.fromEntries(output); // keeps an own `__proto__`, unlike assignment
@@ -91,6 +102,10 @@ const DEPTH = MAX_DEPTH + 1;
 const MAX_PASSES = 6;
 
 const SENSITIVE = /password|passwd|secret|token|api[_-]?key|private[_-]?key/i;
+
+/** Names of a member whose value is a credential. In running text these words are too common. */
+const isSensitive = (name: string) =>
+  SENSITIVE.test(name) || /^(?:(?:proxy-)?authorization|(?:set-)?cookie)$/i.test(name);
 
 type Span = [start: number, end: number];
 
@@ -157,14 +172,15 @@ function pemSpans(text: string): Span[] {
 
 function headerSpans(text: string): Span[] {
   return [
-    ...valueSpans(text, /authorization[ \t]*[=:][ \t]*(?:bearer|basic)[ \t]+/gi),
+    ...valueSpans(text, /authorization\\*["']?[ \t]*[=:][ \t]*\\*["']?(?:bearer|basic)[ \t]+/gi),
     ...valueSpans(text, /(?:Bearer|Basic)[ \t]+(?=\S{16})/g),
   ];
 }
 
-/** The quotation mark after the key is there for JSON inside a string. */
+/** The quotation mark after the key is there for JSON inside a string, the backslashes for JSON that is escaped. */
 function keySpans(text: string): Span[] {
-  return valueSpans(text, /(?<![\w-])([\w-]+)["']?[ \t]*[=:][ \t]*/g, (match) => SENSITIVE.test(match[1]!));
+  const prefix = /(?<![\w-])([\w-]+)\\*["']?[ \t]*(?::=|==|=>|[=:])[ \t]*/g;
+  return valueSpans(text, prefix, (match) => SENSITIVE.test(match[1]!));
 }
 
 /** The values that follow a match of `prefix`. */
@@ -179,17 +195,43 @@ function valueSpans(text: string, prefix: RegExp, counts: (match: RegExpExecArra
   return spans;
 }
 
-/** Up to the next whitespace, or what is between quotation marks. The marks stay: they show where the value ended. */
+/**
+ * Up to the next whitespace, or what is between quotation marks. The marks stay: they show where the value ended. If the
+ * value goes on behind the closing one, as a shell allows, everything goes, so that no marker stands next to a rest.
+ */
 function valueAt(text: string, start: number): Span {
-  const quote = text[start];
-  if (quote !== '"' && quote !== "'") {
-    const space = /\s/g;
-    space.lastIndex = start;
-    return [start, space.exec(text)?.index ?? text.length];
+  const opening = /(\\*)["']/y;
+  opening.lastIndex = start;
+  const match = opening.exec(text);
+  if (!match) return [start, nextSpace(text, start)];
+
+  const first = opening.lastIndex;
+  const quote = text[first - 1];
+  // Each level of JSON escaping turns n backslashes before a mark into 2n + 1, and a backslash of the value into two.
+  // So the closing mark has as many as the opening one, plus a multiple of twice the next higher number.
+  const escapes = match[1]!.length;
+  let backslashes = 0;
+  for (let i = first; i < text.length; i++) {
+    if (text[i] === "\\") {
+      backslashes += 1;
+      continue;
+    }
+    if (text[i] === quote && backslashes % (2 * (escapes + 1)) === escapes) {
+      VALUE_IS_OVER.lastIndex = i + 1;
+      return VALUE_IS_OVER.test(text) ? [first, i - escapes] : [start, nextSpace(text, i)];
+    }
+    backslashes = 0;
   }
-  let end = start + 1;
-  while (end < text.length && text[end] !== quote) end += text[end] === "\\" ? 2 : 1;
-  return [start + 1, Math.min(end, text.length)];
+  return [first, text.length];
+}
+
+/** What may follow a closing mark: a separator, an escaped line break or mark, or the mark of a text around it all. */
+const VALUE_IS_OVER = /["']?(?:[\s,;)}\]&|<>]|\\+["'nrt]|$)/y;
+
+function nextSpace(text: string, start: number): number {
+  const space = /\s/g;
+  space.lastIndex = start;
+  return space.exec(text)?.index ?? text.length;
 }
 
 /** Secrets that are recognised by their own shape. The group is the part to hide. */

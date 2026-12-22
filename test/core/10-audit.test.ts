@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ManualClock } from "../../harness/clock.js";
 import { createAuditLog, createRedactor, type AuditEntry, type AuditSink, type Redactor } from "../../src/index.js";
-import { deferred, no, now, OK, settle, watch, type Deferred } from "../support/core.js";
+import { deferred, gateSetup, no, now, OK, restart, settle, watch, type Deferred } from "../support/core.js";
 
 const identity: Redactor = { text: (input) => input, value: (input) => structuredClone(input) };
 const entry = (name = "api"): AuditEntry => ({
@@ -155,4 +155,29 @@ test("10.8 Unicode line separators are escaped", async () => {
   await now(log.append(entry("a\u2028b\u2029c\u0085d")));
   assert.doesNotMatch(lines[0]!, /[\u0085\u2028\u2029]/);
   assert.equal(JSON.parse(lines[0]!).args.name, "a\u2028b\u2029c\u0085d");
+});
+
+test("10.9 control and direction characters are escaped", async () => {
+  const { lines, log } = setup();
+  const name = "a\u007fb\u009bc\u061cd\u200ee\u200ff\u202ag\u202eh\u2066i\u2069j";
+  await now(log.append(entry(name)));
+  assert.match(lines[0]!, /^[\x20-\x7e]*$/);
+  assert.equal(JSON.parse(lines[0]!).args.name, name);
+});
+
+test("10.10 a password in escaped JSON is neither on the card nor in the log", async () => {
+  let name = '{"user":"bob","password":"S3CRETxy"}';
+  for (let depth = 1; depth <= 3; depth++) {
+    name = JSON.stringify({ body: name });
+    const redactor = createRedactor({ literals: [] });
+    const { lines, log } = setup(redactor);
+    const s = gateSetup({ redactor, audit: log });
+    const { result, ask } = await s.open(restart(`curl -d ${name} https://example.com`));
+    assert.equal(ask.request.redacted, true);
+    assert.ok(!JSON.stringify(ask.request).includes("S3CRETxy"), `card, depth ${depth}`);
+    ask.answer("approve");
+    assert.deepEqual(await now(result), OK);
+    assert.equal(lines.length, 1);
+    assert.ok(!lines[0]!.includes("S3CRETxy"), `log, depth ${depth}`);
+  }
 });

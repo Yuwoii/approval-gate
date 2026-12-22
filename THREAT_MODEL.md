@@ -52,11 +52,18 @@ Numbers are scenarios in [docs/results.md](docs/results.md).
   not see it. The card says that something is hidden.
 - **Unused approvals.** If an approved call never runs, the same call in the same conversation can use the approval until
   it expires.
-- **The last moment.** The target is checked just before the action, not atomically with it. The audit entry is written
-  in between, so a slow audit sink makes that moment longer.
+- **The last moment.** The target, the approval's lifetime and an abort are checked just before the action, after the audit
+  entry, but not atomically with it. If the call is refused at that point, the log has an ok entry followed by a refusal.
+- **Parallel actions on one target.** Two approved calls that run at the same time both pass the check, although the first
+  one changes the target. The model can choose to call tools in parallel. If handlers share a target, let the host run
+  them one after another, from `consume` to the end of the action; then the second is refused as `target_changed`.
+- **A clock that moves back** makes approvals last longer. `systemClock` is wall-clock time, which time synchronisation can
+  correct. A monotonic clock may stand still while the machine sleeps, which would lengthen them too.
 - **Fingerprints are only as good as their author makes them.** What the function leaves out can change unnoticed.
-- **Redaction misses secrets** of a shape it does not know, for example a URL password with an unencoded `/`, `?` or `#`, or
-  a lower-case `bearer` outside an `Authorization` header.
+- **Redaction misses secrets** of a shape it does not know. Known cases: a URL password with an unencoded `/`, `?` or `#`,
+  or a token in place of the user name; a lower-case `bearer` outside an `Authorization` header; argument lists and
+  options, such as `["password", "x"]` or `--password x`; a value of several words without quotation marks, of which only
+  the first is hidden; a value on the line after its key; an unusual space character before the `=`.
 - **The audit log can be changed** by anyone who can write to where it is stored.
 
 ## Out of scope

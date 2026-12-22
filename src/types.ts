@@ -22,6 +22,7 @@ export type ToolPolicy =
 
 export interface ApprovalRequest {
   id: string;
+  /** For display: redacted. */
   scope: string;
   tool: string;
   /** For display: redacted. */

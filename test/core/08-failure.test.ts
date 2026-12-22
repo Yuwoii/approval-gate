@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 import { test } from "node:test";
+import { ManualClock } from "../../harness/clock.js";
 import type { Args } from "../../src/index.js";
 import { deferred, gateSetup, no, now, OK, restart, settle, TIMEOUT, TTL, watch } from "../support/core.js";
 
@@ -270,4 +272,84 @@ test("8.14 a late timer does not make an answer count", async () => {
   assert.deepEqual(await now(result), no("timeout"));
   assert.equal(ask.signal.aborted, true);
   assert.deepEqual(await now(s.consume(restart())), no("no_grant"));
+});
+
+test("8.15 consume: the second look at the target hangs", async () => {
+  for (const end of ["expiry", "aborted"] as const) {
+    const s = gateSetup();
+    await s.approved(restart());
+    const reply = deferred<string>();
+    const signals: AbortSignal[] = [];
+    s.target.read = (_, signal) => {
+      signals.push(signal);
+      return signals.length === 1 ? Promise.resolve("r1") : reply.promise;
+    };
+    const turn = new AbortController();
+    const result = s.consume(restart(), turn.signal);
+    const state = watch(result);
+    await settle();
+    assert.equal(signals.length, 2, "the target was not read again");
+    assert.equal(state.settled, false);
+    if (end === "expiry") await s.clock.advance(TTL);
+    else turn.abort();
+    assert.deepEqual(await now(result), no(end === "expiry" ? "no_grant" : "aborted"));
+    assert.equal(signals[1]!.aborted, true, "the target was not told");
+    assert.equal(s.clock.pending, 0, "timers left");
+    reply.reject(new Error("too late"));
+    await settle();
+  }
+});
+
+test("8.16 a clock that fails after the audit entry gives internal_error and no grant", async () => {
+  const clock = new ManualClock();
+  let broken = false;
+  const results: unknown[] = [];
+  const s = gateSetup({
+    clock: {
+      now: () => { if (broken) throw new Error("clock"); return clock.now(); },
+      setTimer: (ms, fire) => clock.setTimer(ms, fire),
+    },
+    audit: { append: async ({ result }) => { results.push(result); broken = true; } },
+  });
+  const { result, ask } = await s.open(restart());
+  ask.answer("approve");
+  assert.deepEqual(await now(result), no("internal_error"));
+  assert.deepEqual(results, [OK, no("internal_error")]);
+  broken = false;
+  assert.deepEqual(await now(s.consume(restart())), no("no_grant"));
+});
+
+test("8.17 no listener is left on the caller's signal", async () => {
+  const s = gateSetup();
+  const { signal } = new AbortController();
+  const { result, ask } = await s.open(restart(), signal);
+  ask.answer("approve");
+  assert.deepEqual(await now(result), OK);
+  assert.equal(getEventListeners(signal, "abort").length, 0, "after authorize");
+  assert.deepEqual(await now(s.consume(restart(), signal)), OK);
+  assert.equal(getEventListeners(signal, "abort").length, 0, "after consume");
+});
+
+test("8.18 authorize: a fingerprint that is not a string is an error", async () => {
+  const s = gateSetup();
+  s.target.read = async () => undefined as unknown as string;
+  assert.deepEqual(await now(s.authorize(restart())), no("fingerprint_error"));
+  assert.equal(s.asks.length, 0, "somebody was asked");
+});
+
+test("8.19 the first end of a call keeps its reason", async () => {
+  const s = gateSetup();
+  const turn = new AbortController();
+  const { result, ask } = await s.open(restart(), turn.signal);
+  ask.signal.addEventListener("abort", () => turn.abort());
+  await s.clock.advance(TIMEOUT);
+  assert.deepEqual(await now(result), no("timeout"));
+
+  const late = new AbortController();
+  let time = 0;
+  const other = gateSetup({ clock: { now: () => time, setTimer: () => () => {} } });
+  const second = await other.open(restart(), late.signal);
+  late.abort();
+  time = TIMEOUT;
+  assert.deepEqual(await now(second.result), no("aborted"));
 });

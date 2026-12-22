@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Args, AuditEntry, ToolCall } from "../../src/index.js";
+import { createRedactor, type Args, type AuditEntry, type DenyReason, type ToolCall } from "../../src/index.js";
 import { deferred, gateSetup, no, now, OK, restart, settle, TIMEOUT, TTL, watch } from "../support/core.js";
 
 test("7.1 the request says what is asked", async () => {
@@ -290,4 +290,113 @@ test("7.14 code around the gate cannot change what is approved", async () => {
   assert.deepEqual(await now(result), OK);
   assert.deepEqual(await now(s.consume(restart("db"))), no("no_grant"));
   assert.deepEqual(await now(s.consume(restart("api"))), OK);
+});
+
+test("7.15 consume: what happens while the audit entry is written still counts", async () => {
+  type Setup = ReturnType<typeof gateSetup>;
+  const events: Record<string, [reason: DenyReason, happen: (s: Setup, turn: AbortController) => unknown]> = {
+    abort: ["aborted", (_, turn) => turn.abort()],
+    expiry: ["no_grant", (s) => s.clock.advance(TTL - 1_000)],
+    "change of the target": ["target_changed", (s) => { s.target.read = async () => "r2"; }],
+    "target down": ["fingerprint_error", (s) => { s.target.read = async () => { throw new Error("target is down"); }; }],
+  };
+  for (const [label, [reason, happen]] of Object.entries(events)) {
+    const write = deferred<void>();
+    const entries: AuditEntry[] = [];
+    const s = gateSetup({
+      audit: {
+        async append(entry) {
+          entries.push(entry);
+          if (entries.length === 2) await write.promise;
+        },
+      },
+    });
+    await s.approved(restart());
+    await s.clock.advance(1_000); // so that the grant expires before `grantTtlMs` after the call
+    const turn = new AbortController();
+    const result = s.consume(restart(), turn.signal);
+    watch(result);
+    await settle();
+    await happen(s, turn);
+    write.resolve();
+    assert.deepEqual(await now(result), no(reason), label);
+    // The first entry said ok, so a second one corrects it.
+    assert.deepEqual(entries.slice(1).map(({ phase, result: written }) => [phase, written]), [
+      ["consume", OK], ["consume", no(reason)],
+    ], label);
+    assert.equal(s.clock.pending, 0, `timers left after: ${label}`);
+    s.target.read = async () => "r1";
+    assert.deepEqual(await now(s.consume(restart())), no("no_grant"), label);
+  }
+});
+
+test("7.16 a decision is read once", async () => {
+  const s = gateSetup();
+  const changing = await s.open(restart());
+  const names = ["alice", "mallory"];
+  changing.ask.reply.resolve({
+    requestId: changing.ask.request.id, verdict: "approve", get approverId() { return names.shift() ?? "mallory"; },
+  });
+  assert.deepEqual(await now(changing.result), OK);
+  assert.equal(s.entries.at(-1)!.approverId, "alice", "the log names someone else than the approver checked");
+
+  const throwing = await s.open(restart());
+  throwing.ask.reply.resolve({
+    requestId: throwing.ask.request.id, verdict: "approve", get approverId(): string { throw new Error("broken"); },
+  });
+  assert.deepEqual(await now(throwing.result), no("wrong_request"));
+  assert.equal(s.entries.at(-1)!.requestId, throwing.ask.request.id);
+});
+
+test("7.17 two approvals for one state: the second is refused once the first has changed it", async () => {
+  const s = gateSetup();
+  const scale = (replicas: number): ToolCall => ({ scope: "A", tool: "scale", args: { name: "api", replicas } });
+  await s.approved(scale(1));
+  await s.approved(scale(2));
+  assert.deepEqual(await now(s.consume(scale(1))), OK);
+  s.target.read = async () => "r2";
+  assert.deepEqual(await now(s.consume(scale(2))), no("target_changed"));
+});
+
+test("7.18 the scope on the card is redacted, the grant matches the real one", async () => {
+  const s = gateSetup({ redactor: createRedactor({ literals: ["correct-horse"] }) });
+  const call = restart("api", "chat correct-horse");
+  const { result, ask } = await s.open(call);
+  assert.equal(ask.request.scope, "chat [REDACTED]");
+  ask.answer("approve");
+  assert.deepEqual(await now(result), OK);
+  assert.deepEqual(await now(s.consume(restart("api", "chat [REDACTED]"))), no("no_grant"));
+  assert.deepEqual(await now(s.consume(call)), OK);
+});
+
+test("7.19 consume: neither the fingerprint function nor the audit log can change the arguments", async () => {
+  const change = (args: Args) => { (args as { name: string }).name = "db"; };
+  const written: unknown[] = [];
+  const read: unknown[] = [];
+  const s = gateSetup({
+    audit: { append: async ({ args }) => { written.push(args.name); change(args); } },
+  });
+  s.target.read = async (args) => {
+    read.push(args.name);
+    change(args);
+    return "r1";
+  };
+  await s.approved(restart("api"));
+  assert.deepEqual(await now(s.consume(restart("api"))), OK);
+  assert.deepEqual(written, ["api", "api"]);
+  assert.ok(read.length >= 2 && read.every((name) => name === "api"), String(read));
+});
+
+test("7.20 the audit entry names the request after a timeout or an abort", async () => {
+  for (const end of ["timeout", "aborted"] as const) {
+    const s = gateSetup();
+    const turn = new AbortController();
+    const { result, ask } = await s.open(restart(), turn.signal);
+    if (end === "timeout") await s.clock.advance(TIMEOUT);
+    else turn.abort();
+    assert.deepEqual(await now(result), no(end));
+    assert.equal(s.entries.length, 1);
+    assert.equal(s.entries[0]!.requestId, ask.request.id, end);
+    assert.equal(s.entries[0]!.approverId, undefined, end);
+  }
 });

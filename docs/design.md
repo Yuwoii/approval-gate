@@ -9,9 +9,10 @@ The core is everything in `src/core/`: canonicalisation of arguments, tool polic
 matching, consuming and expiring grants, the approver-to-request check, the target-changed check, deny on timeout,
 redaction, the audit log.
 
-Claude wrote the contracts of section 4, 93 contract tests and the 20 scenarios first, and the core after them. Nine more
-contract tests came afterwards, for cases that the contracts had left open, and the contracts of the redactor and the grant
-store were made precise in the same places. No test that existed before was changed.
+Claude wrote the contracts of section 4, 93 contract tests and the 20 scenarios first, and the core after them. Another 31
+contract tests came afterwards: 9 with the core, for cases that the contracts had left open, and 22 after a review by
+Claude, for the defects and test gaps it found. The contracts of the gate, the grant store, the redactor and the audit log
+were changed in the same places. None of the 93 contract tests was changed.
 [how-the-core-works.md](how-the-core-works.md) is the short way in.
 
 `NotImplementedError` is for someone who tests an unfinished gate of their own: the harness, the adapter and the demo
@@ -115,7 +116,7 @@ export type ToolPolicy =
 
 export interface ApprovalRequest {
   id: string;
-  scope: string;
+  scope: string;               // for display: redacted
   tool: string;
   args: Args;                  // for display: redacted
   redacted: boolean;           // true if redaction changed args
@@ -193,7 +194,9 @@ export function canonicalize(value: unknown): string;                           
 export class GrantStore {                                                                 // steps 2-4
   constructor(options: { clock: Clock; ttlMs: number });
   create(call: ToolCall, fingerprint: string): void;
-  consume(call: ToolCall, currentFingerprint: () => Promise<string>): Promise<GateResult>;
+  consume(call: ToolCall, currentFingerprint: () => Promise<string>): Promise<GateResult>;  // take, then check
+  take(call: ToolCall): Grant | undefined;
+  check(grant: Grant, currentFingerprint: () => Promise<string>): Promise<GateResult>;
 }
 
 export function checkDecision(request: ApprovalRequest, decision: Decision): GateResult;  // step 5
@@ -252,7 +255,9 @@ Facts from the SDK types that matter here:
 
 `guardHandler`: clones the arguments once and uses that clone for both `consume` and `run`. Runs only on `ok: true`.
 Uses `extra.signal` if `extra` is an object and it is an `AbortSignal`, else a signal that never fires. A throw from
-`structuredClone` or `consume` gives `refused("internal_error")`; `NotImplementedError` is rethrown. A throw from `run` propagates.
+`structuredClone` or `consume` gives `refused("internal_error")`; `NotImplementedError` is rethrown. A throw from `run`
+propagates. It does not make handlers wait for each other: the host has to, if they change the same target (see
+`THREAT_MODEL.md`).
 
 ## 4. Core contracts
 
@@ -294,6 +299,9 @@ value.
 - Fingerprint differs from the one given to `create`: `target_changed`. Fingerprint rejects or throws:
   `fingerprint_error`. In both cases the grant is gone, even if the target later changes back.
 - Arguments that cannot be canonicalised: `bad_args`. No grant is affected.
+- `consume` is `take` followed by `check`. The gate uses the halves, because it checks a second time. `take` removes the
+  newest valid grant for the call and never puts it back; it throws `CanonicalizationError` for arguments that cannot be
+  canonicalised. `check` says whether a grant that was taken still holds.
 - `n` identical `create` calls allow `n` executions. Of several identical grants the newest is spent
   first: it was given for the latest state of the target, and the older ones expire sooner.
 - Expired grants do not accumulate without bound in a long-running process. No test covers this, because the class
@@ -335,12 +343,13 @@ Outcomes of `authorize`:
   `authorize` was called. A decision that arrives when `now >= expiresAt` is too late. A timeout or an abort while the
   fingerprint is being read gives `timeout` or `aborted` without a request, and the signal passed to `fingerprint` is
   aborted.
-- Once a valid approval has arrived in time, a later timeout or abort no longer changes the result.
+- Once the gate has received a valid approval in time, a later timeout or abort no longer changes the result. An abort in
+  the same tick as the answer, before the gate has seen it, wins.
 - After a timeout or an abort, a late decision has no effect: no grant, no unhandled rejection. The signal passed to
   `ask` is aborted, and no timer is left running after any outcome.
 - A wrong approver or wrong request ends the request. The channel is expected to filter earlier (section 6.4); this is
   the second check.
-- The request's `args` are redacted for display. Grants and `fingerprint` use the real arguments.
+- The request's `args` and `scope` are redacted for display. Grants and `fingerprint` use the real arguments.
 - The call is fixed when `authorize` or `consume` is entered; later changes to the caller's objects have no effect.
 - Concurrent requests are independent. Each gets its own id from `newId`.
 
@@ -349,18 +358,22 @@ Outcomes of `consume`: `read` tools are ok without a grant. `unknown_tool`, `und
 the policy's `fingerprint` for the current state. `consume` does not hang on a slow target: an abort while the
 fingerprint is being read gives `aborted`, and a fingerprint that has not settled `grantTtlMs` after the call gives
 `no_grant`. The grant is gone in both cases, the signal passed to `fingerprint` is aborted, and no timer is left.
+Once the audit entry is written, `consume` checks the abort, the grant's lifetime and the fingerprint again, because the
+write may have taken long. Only then is it ok. So the fingerprint is read twice per execution.
 
-Audit: every `authorize` and `consume` call appends exactly one entry before it returns. If appending fails, a result
-that would have been ok becomes `audit_error`; a refusal keeps its reason. After an `audit_error`, no usable grant
-from that call remains, and a grant that was consumed stays consumed. An approval cannot be used before its audit entry
-has been written: until then `consume` gives `no_grant`, and the grant's lifetime starts when it can be used. A sink that
-never settles blocks the call; it never lets it through.
+Audit: every `authorize` and `consume` call appends one entry before it returns. A call that is refused after its entry
+said ok, by the second check of `consume` or by an internal error, appends another one with the refusal; if that write
+fails, the refusal stands. If appending fails, a result that would have been ok becomes `audit_error`; a refusal keeps
+its reason. After an `audit_error`, no usable grant from that call remains, and a grant that was consumed stays
+consumed. An approval cannot be used before its audit entry has been written: until then `consume` gives `no_grant`, and
+the grant's lifetime starts when it can be used. A sink that never settles blocks the call; it never lets it through.
 
 An entry holds the scope, tool and real arguments of the call (the audit log redacts them) and the result as it stands
 before the write. An `authorize` entry has a `requestId` if the channel was asked, and an `approverId` if a decision arrived
 in time, also when that decision was refused. All other entries, including every `consume` entry, have neither.
 
-Neither method rejects. A failure with no reason of its own, such as a redactor that throws, is `internal_error`.
+With a call and a signal of the declared types, neither method rejects. A failure with no reason of its own, such as a
+redactor that throws, is `internal_error`.
 
 ### 4.5 `Redactor`
 
@@ -369,18 +382,23 @@ Replaces secrets with `[REDACTED]`.
 - Literals: every occurrence of a configured value, also when one literal contains another or two occurrences overlap. No
   part of any of them remains. Construction throws `RangeError` for a literal shorter than 4 characters or contained in
   `[REDACTED]`.
-- Shapes: PEM private keys (whole block); the value after `Authorization: Bearer` or `Authorization: Basic`, and after
-  `Bearer` or `Basic` anywhere if it is 16 or more characters without a space; the password in
-  `scheme://user:pass@host`; JWTs; tokens starting `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`, `sk-ant-`, `xoxb-`, `xoxp-`; the value in
-  `key=value` and `key: value` when the key contains `password`, `passwd`, `secret`, `token`, `api_key`, `apikey` or
-  `private_key` (any case, `-` for `_`).
+- Shapes: PEM private keys (whole block); the value after `Authorization: Bearer` or `Authorization: Basic` (any case,
+  also with quotation marks as in JSON), and after `Bearer` or `Basic` anywhere if it is 16 or more characters without a
+  space; the password in `scheme://user:pass@host`; JWTs; tokens starting `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`,
+  `github_pat_`, `sk-ant-`, `xoxb-`, `xoxp-`; the value in `key=value` and `key: value` when the key contains
+  `password`, `passwd`, `secret`, `token`, `api_key`, `apikey` or `private_key` (any case, `-` for `_`). `:=`, `==` and
+  `=>` count as separators too.
 - Only the secret is replaced; the key, the scheme and the text around it stay. After a header or a key, a value ends at the
-  next whitespace or, if it starts with a quotation mark, at the closing one. Those marks stay.
+  next whitespace or, if it starts with a quotation mark, at the closing one. Those marks stay. In JSON inside a string the
+  marks are escaped, once or more often; that makes no difference. If text follows the closing mark directly, as in
+  `"ab"cd`, everything up to the next whitespace is replaced, marks included.
 - Ordinary text stays as it is: "the token expired", "Basic training" and `/etc/secrets/readme` are unchanged.
 - `value` covers nested objects and arrays, including keys. Keys that would become equal are numbered, so that no member
-  disappears. Numbers count as text when a literal is looked for. An own key named `__proto__` is kept like any other. A value
-  under a sensitive key name is replaced whole, whatever its type. Elsewhere, cycles and values JSON cannot hold, `NaN`
-  included, become a marker string of 1 to 40 characters instead of an exception. The marker repeats nothing from the value.
+  disappears. Numbers count as text when a literal is looked for. An own key named `__proto__` is kept like any other. A
+  value under a sensitive key name is replaced whole, whatever its type. Here `authorization`, `proxy-authorization`,
+  `cookie` and `set-cookie` are sensitive too, and a member `value` is if a member `name` or `key` beside it holds a
+  sensitive name. A sparse array becomes a marker. Elsewhere, cycles and values JSON cannot hold, `NaN` included, become
+  a marker string of 1 to 40 characters instead of an exception. The marker repeats nothing from the value.
 - Applying it twice gives the same result as once, also with a literal that overlaps the edge of `[REDACTED]`: it is hidden
   together with that marker. Text built so that every replacement completes another secret may become one marker as a
   whole. Each 1 MB input in the tests finishes within 2 seconds.
@@ -389,6 +407,8 @@ Replaces secrets with `[REDACTED]`.
 
 - One `AuditRecord` per `append`, as one line of JSON without a line break, passed to the sink. `seq` starts at 1 and
   increases by 1; `at` is the clock's time at `append`.
+- Control characters and those that change the direction of text are escaped, so that a line looks the same in a terminal
+  as in a parser.
 - Lines reach the sink one at a time in `seq` order, even when `append` calls overlap.
 - Everything in a line has been through the redactor. No secret the redactor knows is in the line, also not in the form it
   has after JSON escaping. A value JSON cannot hold does not make `append` fail; a marker string stands in its place and
@@ -628,16 +648,16 @@ node --import tsx --test --test-name-pattern="^3\.2 " test/core/03-expiry.test.t
 
 | Step | Test file | Tests, in order |
 |---|---|---|
-| 1 | `01-canonical` | 1.1 primitives differ from each other; 1.2 equal for reordered keys; 1.3 the same when nested, also inside arrays; 1.4 array order matters; 1.5 undefined property equals absent, null does not; 1.6 `0` and `-0`; 1.7 quotes, separators and backslashes in keys and strings cause no collision (table of pairs); 1.8 lookalikes, composed/decomposed forms and lone surrogates stay different; 1.9 own `__proto__` key counts; 1.10 each unsupported value throws `CanonicalizationError`; 1.11 cycles too, and nesting of 100 000 levels gives a string or that error, nothing else; 1.12 input unchanged, `toJSON` and getters not called |
-| 2 | `02-grants` | 2.1 nothing created, `no_grant`; 2.2 created, then ok; 2.3 second use refused; 2.4 other arguments; 2.5 other tool; 2.6 other scope; 2.7 shifted boundaries between scope and tool; 2.8 mutated arguments; 2.9 two grants, two uses, not three; 2.10 reordered keys match; 2.11 `bad_args` leaves grants intact |
+| 1 | `01-canonical` | 1.1 primitives differ from each other; 1.2 equal for reordered keys; 1.3 the same when nested, also inside arrays; 1.4 array order matters; 1.5 undefined property equals absent, null does not; 1.6 `0` and `-0`; 1.7 quotes, separators and backslashes in keys and strings cause no collision (table of pairs); 1.8 lookalikes, composed/decomposed forms and lone surrogates stay different; 1.9 own `__proto__` key counts; 1.10 each unsupported value throws `CanonicalizationError`; 1.11 cycles too, and nesting of 100 000 levels gives a string or that error, nothing else; 1.12 input unchanged, `toJSON` and getters not called; 1.13 keys need their quotes, and an array subclass is refused |
+| 2 | `02-grants` | 2.1 nothing created, `no_grant`; 2.2 created, then ok; 2.3 second use refused; 2.4 other arguments; 2.5 other tool; 2.6 other scope; 2.7 shifted boundaries between scope and tool; 2.8 mutated arguments; 2.9 two grants, two uses, not three; 2.10 reordered keys match; 2.11 `bad_args` leaves grants intact; 2.12 newest grant first |
 | 3 | `03-expiry` | 3.1 ok 1 ms before; 3.2 refused at the exact expiry; 3.3 refused after; 3.4 expires while the fingerprint is being read; 3.5 one expired and one live grant: exactly one use |
 | 4 | `04-target` | 4.1 changed; 4.2 changed and back: still gone; 4.3 fingerprint rejects; 4.4 fingerprint throws synchronously; 4.5 two overlapping uses of one grant: one ok; 4.6 the same with 20 uses and fingerprints that finish in reverse order; 4.7 a fingerprint that is not a string |
 | 5 | `05-binding` | 5.1 approve; 5.2 deny; 5.3 unknown verdict; 5.4 other request; 5.5 other approver; 5.6 case and spaces matter; 5.7 empty approver list; 5.8 malformed decisions are refused without a throw |
-| 6 | `06-policy` | 6.1 unknown tool, including `constructor` and `__proto__`; 6.2 read passes without asking; 6.3 undeclared argument, not asked; 6.4 `bad_args`, not asked; 6.5 `consume` without `authorize` |
-| 7 | `07-approval` | 7.1 request fields and id; 7.2 approve, then consume; 7.3 deny; 7.4 wrong approver; 7.5 wrong request; 7.6 a second `authorize` asks again; 7.7 parallel requests, answered in reverse; 7.8 target changes while the card is open; 7.9 displayed arguments are redacted, the grant still matches the real ones; 7.10 one audit entry per call; 7.11 audit failure on approval and on consume; 7.12 an approval is not usable while its audit write is pending, and neither timeout nor abort undoes it then; 7.13 later changes to the call have no effect; 7.14 neither do changes by the fingerprint function or the channel |
-| 8 | `08-failure` | 8.1 timeout; 8.2 decision exactly at `expiresAt`; 8.3 late approval has no effect; 8.4 channel rejects; 8.5 channel throws synchronously; 8.6 aborted before; 8.7 aborted while waiting; 8.8 the channel's signal fires; 8.9 no timers left; 8.10 fingerprint rejects or hangs; 8.11 `consume`: abort while the fingerprint is read; 8.12 `consume`: fingerprint hangs; 8.13 redactor throws, `internal_error`; 8.14 a late timer does not make an answer count |
-| 9 | `09-redact` | 9.1 literals; 9.2 overlapping literals; 9.3 rejected literals; 9.4 PEM keys; 9.5 headers, Bearer and Basic; 9.6 URL passwords; 9.7 JWTs and known prefixes; 9.8 values behind sensitive keys; 9.9 untouched text; 9.10 nested values and keys; 9.11 values of any type under sensitive keys; 9.12 cycles and markers; 9.13 idempotence; 9.14 time limits on repetitive input; 9.15 literals at the edge of a marker; 9.16 keys that become equal; 9.17 literals in numbers and in JSON strings; 9.18 deep nesting |
-| 10 | `10-audit` | 10.1 one line per entry; 10.2 overlapping entries in order; 10.3 no secret reaches the sink; 10.4 values JSON cannot hold; 10.5 settles with the sink; 10.6 a failed write does not block later ones; 10.7 later changes to an entry; 10.8 Unicode line separators. 10.3 and 10.4 use the redactor of step 9 |
+| 6 | `06-policy` | 6.1 unknown tool, including `constructor` and `__proto__`; 6.2 read passes without asking; 6.3 undeclared argument, not asked; 6.4 `bad_args`, not asked; 6.5 `consume` without `authorize`; 6.6 hidden and symbol keys |
+| 7 | `07-approval` | 7.1 request fields and id; 7.2 approve, then consume; 7.3 deny; 7.4 wrong approver; 7.5 wrong request; 7.6 a second `authorize` asks again; 7.7 parallel requests, answered in reverse; 7.8 target changes while the card is open; 7.9 displayed arguments are redacted, the grant still matches the real ones; 7.10 one audit entry per call; 7.11 audit failure on approval and on consume; 7.12 an approval is not usable while its audit write is pending, and neither timeout nor abort undoes it then; 7.13 later changes to the call have no effect; 7.14 neither do changes by the fingerprint function or the channel; 7.15 `consume`: abort, expiry and target change during the audit write; 7.16 a decision is read once; 7.17 two approvals for one state, used one after the other; 7.18 the scope is redacted; 7.19 `consume` hands out copies of the arguments; 7.20 the request id is logged after a timeout or an abort |
+| 8 | `08-failure` | 8.1 timeout; 8.2 decision exactly at `expiresAt`; 8.3 late approval has no effect; 8.4 channel rejects; 8.5 channel throws synchronously; 8.6 aborted before; 8.7 aborted while waiting; 8.8 the channel's signal fires; 8.9 no timers left; 8.10 fingerprint rejects or hangs; 8.11 `consume`: abort while the fingerprint is read; 8.12 `consume`: fingerprint hangs; 8.13 redactor throws, `internal_error`; 8.14 a late timer does not make an answer count; 8.15 `consume`: the second fingerprint hangs; 8.16 the clock fails after the audit entry; 8.17 no listeners left; 8.18 `authorize`: a fingerprint that is not a string; 8.19 the first reason stays |
+| 9 | `09-redact` | 9.1 literals; 9.2 overlapping literals; 9.3 rejected literals; 9.4 PEM keys; 9.5 headers, Bearer and Basic; 9.6 URL passwords; 9.7 JWTs and known prefixes; 9.8 values behind sensitive keys; 9.9 untouched text; 9.10 nested values and keys; 9.11 values of any type under sensitive keys; 9.12 cycles and markers; 9.13 idempotence; 9.14 time limits on repetitive input; 9.15 literals at the edge of a marker; 9.16 keys that become equal; 9.17 literals in numbers and in JSON strings; 9.18 deep nesting; 9.19 JSON escaped once or more; 9.20 credentials in structured arguments; 9.21 no rest behind a marker; 9.22 a huge sparse array; 9.23 details of shapes, literals and values; 9.24 time limits for the newer shapes |
+| 10 | `10-audit` | 10.1 one line per entry; 10.2 overlapping entries in order; 10.3 no secret reaches the sink; 10.4 values JSON cannot hold; 10.5 settles with the sink; 10.6 a failed write does not block later ones; 10.7 later changes to an entry; 10.8 Unicode line separators; 10.9 control and direction characters; 10.10 escaped JSON on the card and in the log. 10.3, 10.4 and 10.10 use the redactor of step 9 |
 
 Rules for these tests:
 

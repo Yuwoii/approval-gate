@@ -204,3 +204,10 @@ test("1.12 the input is left alone and its code is not run", () => {
   assert.equal(calls, 0, "code of the input was called");
   allDifferent([{ toJSON: "a" }, { toJSON: "b" }, {}]);
 });
+
+test("1.13 keys need their quotes, and an array subclass is refused", () => {
+  allDifferent([{ a: 1, b: 2 }, { "a:1,b": 2 }]);
+  allDifferent([[{ name: "api", "x:1,y": 2 }], [{ name: "api", x: 1, y: 2 }]]);
+  class Steps extends Array<string> {}
+  refused(Steps.from(["drain"]), "array subclass");
+});

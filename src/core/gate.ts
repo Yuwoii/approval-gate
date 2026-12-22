@@ -1,6 +1,6 @@
 import type {
-  ApprovalGate, ApprovalRequest, ApproverChannel, Args, AuditEntry, AuditLog, Clock, DenyReason, GateResult, IdSource,
-  Redactor, ToolCall, ToolPolicy,
+  ApprovalGate, ApprovalRequest, ApproverChannel, Args, AuditEntry, AuditLog, Clock, Decision, DenyReason, GateResult,
+  IdSource, Redactor, ToolCall, ToolPolicy,
 } from "../types.js";
 import { checkDecision } from "./binding.js";
 import { canonicalize } from "./canonical.js";
@@ -46,12 +46,13 @@ export interface GateOptions {
  *   `authorize` was called. A decision that arrives when `now >= expiresAt` is too late. A timeout or an abort while
  *   the fingerprint is being read gives `timeout` or `aborted` without a request, and the signal passed to
  *   `fingerprint` is aborted.
- * - Once a valid approval has arrived in time, a later timeout or abort no longer changes the result.
+ * - Once the gate has received a valid approval in time, a later timeout or abort no longer changes the result. An abort
+ *   in the same tick as the answer, before the gate has seen it, wins.
  * - After a timeout or an abort, a late decision has no effect: no grant, no unhandled rejection. The signal passed to
  *   `ask` is aborted, and no timer is left running after any outcome.
  * - A wrong approver or wrong request ends the request. The channel is expected to filter earlier; this is the second
  *   check.
- * - The request's `args` are redacted for display. Grants and `fingerprint` use the real arguments.
+ * - The request's `args` and `scope` are redacted for display. Grants and `fingerprint` use the real arguments.
  * - The call is fixed when `authorize` or `consume` is entered; later changes to the caller's objects have no effect.
  * - Concurrent requests are independent. Each gets its own id from `newId`.
  *
@@ -60,19 +61,24 @@ export interface GateOptions {
  * the policy's `fingerprint` for the current state. `consume` does not hang on a slow target: an abort while the
  * fingerprint is being read gives `aborted`, and a fingerprint that has not settled `grantTtlMs` after the call gives
  * `no_grant`. The grant is gone in both cases, the signal passed to `fingerprint` is aborted, and no timer is left.
+ * Once the audit entry is written, `consume` checks the abort, the grant's lifetime and the fingerprint again, because
+ * the write may have taken long. Only then is it ok. So the fingerprint is read twice per execution.
  *
- * Audit: every `authorize` and `consume` call appends exactly one entry before it returns. If appending fails, a result
- * that would have been ok becomes `audit_error`; a refusal keeps its reason. After an `audit_error`, no usable grant
- * from that call remains, and a grant that was consumed stays consumed. An approval cannot be used before its audit
- * entry has been written: until then `consume` gives `no_grant`, and the grant's lifetime starts when it can be used. A
- * sink that never settles blocks the call; it never lets it through.
+ * Audit: every `authorize` and `consume` call appends one entry before it returns. A call that is refused after its
+ * entry said ok, by the second check of `consume` or by an internal error, appends another one with the refusal; if
+ * that write fails, the refusal stands. If appending fails, a result that would have been ok becomes `audit_error`; a
+ * refusal keeps its reason. After an `audit_error`, no usable grant from that call remains, and a grant that was
+ * consumed stays consumed. An approval cannot be used before its audit entry has been written: until then `consume`
+ * gives `no_grant`, and the grant's lifetime starts when it can be used. A sink that never settles blocks the call; it
+ * never lets it through.
  *
  * An entry holds the scope, tool and real arguments of the call (the audit log redacts them) and the result as it
  * stands before the write. An `authorize` entry has a `requestId` if the channel was asked, and an `approverId` if a
  * decision arrived in time, also when that decision was refused. All other entries, including every `consume` entry,
  * have neither.
  *
- * Neither method rejects. A failure with no reason of its own, such as a redactor that throws, is `internal_error`.
+ * With a call and a signal of the declared types, neither method rejects. A failure with no reason of its own, such as
+ * a redactor that throws, is `internal_error`.
  */
 export function createApprovalGate(options: GateOptions): ApprovalGate {
   const { tools, channel, redactor, audit, clock, newId, requestTimeoutMs = 600_000, grantTtlMs = 120_000 } = options;
@@ -96,14 +102,24 @@ export function createApprovalGate(options: GateOptions): ApprovalGate {
       outcome = { result: refuse("internal_error") };
     }
 
-    const { result, onRecorded, ...ids } = outcome;
+    const { result, confirm, ...ids } = outcome;
+    const record = async (given: GateResult) =>
+      audit.append({ phase, scope, tool, args: plain ? structuredClone(args) : args, result: given, ...ids });
     try {
-      await audit.append({ phase, scope, tool, args: plain ? structuredClone(args) : args, result, ...ids });
+      await record(result);
     } catch {
       return result.ok ? refuse("audit_error") : result;
     }
-    onRecorded?.();
-    return result;
+    if (!result.ok || !confirm) return result;
+
+    let confirmed: GateResult;
+    try {
+      confirmed = await confirm();
+    } catch {
+      confirmed = refuse("internal_error");
+    }
+    if (!confirmed.ok) await record(confirmed).catch(() => {}); // the log said ok; the refusal stands either way
+    return confirmed;
   }
 
   async function ask(policy: ActPolicy, call: ToolCall, signal: AbortSignal): Promise<Outcome> {
@@ -120,7 +136,7 @@ export function createApprovalGate(options: GateOptions): ApprovalGate {
       const args = redactor.value(structuredClone(call.args)) as Args;
       // Frozen, because the channel gets the same object that the decision is checked against.
       const request: ApprovalRequest = Object.freeze({
-        id: newId(), scope: call.scope, tool: call.tool, args,
+        id: newId(), scope: redactor.text(call.scope), tool: call.tool, args,
         redacted: canonicalize(args) !== canonicalize(call.args),
         approvers: Object.freeze([...policy.approvers]), createdAt, expiresAt,
       });
@@ -133,28 +149,39 @@ export function createApprovalGate(options: GateOptions): ApprovalGate {
       if ("over" in answer) return { result: refuse(answer.over), ...asked };
       if ("failed" in answer) return { result: refuse("channel_error"), ...asked };
 
-      const decision = answer.value;
-      const result = checkDecision(request, decision);
-      const named = typeof decision?.approverId === "string" ? { approverId: decision.approverId } : {};
+      const decision = readOnce(answer.value);
+      const result = checkDecision(request, decision as Decision);
+      const named = typeof decision.approverId === "string" ? { approverId: decision.approverId } : {};
       // The grant comes after the audit entry: an approval nobody can look up later must not be usable.
-      const onRecorded = result.ok ? () => grants.create(call, fingerprint) : undefined;
-      return { result, onRecorded, ...asked, ...named };
+      const confirm = () => {
+        grants.create(call, fingerprint);
+        return result;
+      };
+      return { result, confirm, ...asked, ...named };
     } finally {
       limit.close();
     }
   }
 
   async function use(policy: ActPolicy, call: ToolCall, signal: AbortSignal): Promise<Outcome> {
-    const limit = new Limit(clock, clock.now() + grantTtlMs, signal);
-    try {
-      // The store gives the grant up before it reads, so it stays gone if the limit ends the wait.
-      const used = await limit.run((inner) =>
-        grants.consume(call, () => policy.fingerprint(structuredClone(call.args), inner)));
-      if ("over" in used) return { result: refuse(used.over === "aborted" ? "aborted" : "no_grant") };
-      return { result: "failed" in used ? refuse("internal_error") : used.value };
-    } finally {
-      limit.close();
-    }
+    const deadline = clock.now() + grantTtlMs;
+    // Gone from here on, whatever ends the call.
+    const grant = grants.take(call);
+    if (!grant) return { result: refuse("no_grant") };
+
+    const check = async (): Promise<GateResult> => {
+      const limit = new Limit(clock, deadline, signal);
+      try {
+        const checked = await limit.run((inner) =>
+          grants.check(grant, () => policy.fingerprint(structuredClone(call.args), inner)));
+        if ("over" in checked) return refuse(checked.over === "aborted" ? "aborted" : "no_grant");
+        return "failed" in checked ? refuse("internal_error") : checked.value;
+      } finally {
+        limit.close();
+      }
+    };
+    // Again after the audit entry: other calls can make that write slow, and the agent decides how many there are.
+    return { result: await check(), confirm: check };
   }
 
   return {
@@ -169,11 +196,21 @@ interface Outcome {
   result: GateResult;
   requestId?: string;
   approverId?: string;
-  /** Runs once the audit entry has been written. */
-  onRecorded?: () => void;
+  /** The last step of a call whose result is ok, once that is on record. Its result is the final one. */
+  confirm?: () => GateResult | Promise<GateResult>;
 }
 
 const refuse = (reason: DenyReason): GateResult => ({ ok: false, reason });
+
+/** What is checked and what is logged must be the same, so a decision with getters is read only here. */
+function readOnce(decision: Decision): Partial<Decision> {
+  try {
+    const { requestId, approverId, verdict } = decision;
+    return { requestId, approverId, verdict };
+  } catch {
+    return {}; // null, undefined or a getter that throws
+  }
+}
 
 /**
  * A private copy of the arguments, out of reach of the caller. Arguments without a canonical form are handed on as they
@@ -221,6 +258,7 @@ class Limit {
     this.#ended = new Promise((resolve) => { this.#wake = resolve; });
     this.#cancelTimer = clock.setTimer(expiresAt - clock.now(), () => this.#end("timeout"));
     caller.addEventListener("abort", this.#onAbort);
+    if (caller.aborted) this.#end("aborted"); // the event does not come again
   }
 
   /** Never rejects. What the work does after the limit is ignored, a rejection included. */

@@ -103,3 +103,11 @@ test("2.11 bad arguments leave grants intact", async () => {
   assert.deepEqual(await consume(call()), OK);
   assert.deepEqual(await consume(call()), no("no_grant"));
 });
+
+test("2.12 of several identical grants the newest is spent first", async () => {
+  const store = new GrantStore({ clock: new ManualClock(), ttlMs: 1_000 });
+  store.create(call(), "r1");
+  store.create(call(), "r2");
+  assert.deepEqual(await now(store.consume(call(), async () => "r2")), OK);
+  assert.deepEqual(await now(store.consume(call(), async () => "r1")), OK);
+});
