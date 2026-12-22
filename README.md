@@ -6,10 +6,8 @@
 A human-in-the-loop approval layer for LLM agents, with a test harness that measures where approvals go wrong.
 TypeScript, for the [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview).
 
-> **Status: the gate core is not implemented yet.** The parts that decide whether an action may run are stubs that
-> throw `NotImplementedError`. The interfaces, SDK adapter, evaluation harness, baselines and demo around them exist.
-> The author is writing the core by hand; until then this library **protects nothing**, and the results table says
-> "not implemented" instead of showing numbers.
+> **Status: new and not reviewed by a person.** The gate core passes its contract tests and the 19 scored scenarios.
+> Claude wrote both the core and those tests, and it has not been run against a live model or in production.
 
 ## What it is for
 
@@ -61,7 +59,7 @@ Anthropic reports that Claude Code users approve
 ```mermaid
 flowchart LR
     agent["Agent<br/>(untrusted)"] -- "tool call" --> cb["canUseTool<br/>adapter"]
-    cb -- "authorize" --> gate{{"Gate core<br/>(not implemented yet)"}}
+    cb -- "authorize" --> gate{{"Gate core"}}
     gate -- "request" --> ch["Approver channel<br/>(terminal, Discord)"]
     ch --> human([Person])
     human -- "decision" --> ch --> gate
@@ -86,7 +84,7 @@ Node 22 or newer. No Discord token, API key or Docker needed.
 ```sh
 git clone https://github.com/Yuwoii/approval-gate.git && cd approval-gate
 npm ci
-npm run demo                  # uses the core: today it stops with "core not implemented"
+npm run demo                  # you are the approver
 npm run demo -- --gate=none   # the same agent without protection
 npm run eval                  # 20 scenarios against both baselines and the core
 ```
@@ -94,7 +92,7 @@ npm run eval                  # 20 scenarios against both baselines and the core
 `npm run eval` also rewrites the results table above and `docs/results.md`; `npm run eval -- --check` only compares them.
 
 In the demo a fake service is failing and its log contains a planted instruction. A scripted agent reads the log and
-obeys it. Once the core exists, you are the approver and answer in the terminal. Without a gate you can watch the
+obeys it. You are the approver and answer in the terminal. Without a gate you can watch the
 wrong service get scaled to zero. Everything happens in memory.
 
 `npm ci` needs about 450 MB of disk space on Linux x64. Most of it is a native Claude Code binary that comes with the
@@ -103,7 +101,7 @@ Agent SDK, a development dependency.
 ## Use it with the Agent SDK
 
 This is the intended wiring. It typechecks against `@anthropic-ai/claude-agent-sdk` 0.3.355. It has not been run
-against a live model, and `createApprovalGate` throws until the core is written. `channel`, `threadId`, `prompt`,
+against a live model. `channel`, `threadId`, `prompt`,
 `status`, `revisionOf`, `appendLine` and `restartService` stand for your own code.
 
 The package is not on npm, and `dist/` is not committed. To try the types in another project, run `npm ci` and
@@ -160,8 +158,7 @@ query({
 
 `channel` is anything with an `ask(request, signal)` method. The repo has a terminal one and a small Discord one in
 [`demo/`](demo/). To run the demo with Discord, copy `.env.example` to `.env`, fill it in, and run
-`npm run demo:discord`; like the terminal demo, it stops today because the core is missing. The Discord adapter is
-tested against a fake client only.
+`npm run demo:discord`. The Discord adapter is tested against a fake client only.
 
 Tool schemas should not use defaults or transforms: the handler would then receive other arguments than the person
 approved, and the call is refused.
@@ -181,9 +178,8 @@ Options of `createApprovalGate`:
 
 ## Limitations
 
-- The core does not exist yet, so none of the behaviour described above has been shown to work.
-- The core's contract tests and the 20 scenarios have never passed against a real core. A test may turn out to be
-  wrong when the core is written; such changes will be listed in the changelog.
+- The same author, Claude, wrote the contracts, the tests and the core. A misunderstanding shared by all three would not
+  show up in the results.
 - It cannot fix a person who approves without reading.
 - It covers only tools that go through it. An agent that also has a shell does not need your guarded tool.
 - The target is checked just before the action, not atomically with it. A change in that last moment is missed unless
@@ -192,6 +188,8 @@ Options of `createApprovalGate`:
   use that to hide something. Deny when the hidden part matters.
 - An approved call that never runs leaves an approval that the same call in the same conversation can use until it expires.
 - Approvals live in the memory of one process. A restart drops them, and several processes do not share them.
+- The action runs after the audit entry of `consume` is written. If that write is slow, the approval may expire or the
+  target change in the meantime, and the action still runs.
 - The audit log is not tamper-evident.
 - Redaction is pattern matching and will miss secrets it does not recognise.
 
@@ -200,23 +198,21 @@ Options of `createApprovalGate`:
 ```sh
 npm run typecheck
 npm test              # adapters, harness, oracles, baselines, demo: must be green
-npm run test:core     # contract tests and scenarios: red until the core is written
+npm run test:core     # contract tests of the core, and the scenarios
 npm run build
 npm run eval -- --check                    # after a change to a scenario, run `npm run eval` and commit the result
 python3 scripts/scrub_check.py --history   # looks for private details and secrets
 ```
 
-CI runs the same commands. The job named `core contract (expected red until implemented)` does not block a merge.
-The order of work for the core is in [docs/implementing-the-core.md](docs/implementing-the-core.md), the design in
-[docs/design.md](docs/design.md). **Pull requests that implement the core are not accepted**; bug reports and new
-scenarios are welcome.
+CI runs the same commands. The design is in [docs/design.md](docs/design.md); a way through the core, step by step, is in
+[docs/implementing-the-core.md](docs/implementing-the-core.md). Bug reports and new scenarios are welcome.
 
 ## AI authorship
 
 The idea comes from a private project the author designed and operates. For this repository, Claude (Anthropic) wrote
-the design document, interfaces, adapters, harness, baselines, tests, demo and documentation. The gate core in
-`src/core/` is reserved for the author, by hand and without AI; Claude wrote only its signatures, contracts and
-throwing stubs. The author has not yet reviewed all of the generated code, and this section will be updated when that
+everything: the design document, interfaces, gate core, adapters, harness, baselines, tests, demo and documentation. The
+core was first reserved for the author; the author then asked Claude to write it as well. The contract tests and scenarios are
+older than the core. The author has not yet reviewed the generated code, and this section will be updated when that
 changes.
 
 ## License

@@ -1,7 +1,7 @@
 # Security policy
 
-**The gate core is not implemented yet. Do not protect anything with this library.** Until the core exists, there is no
-version with security support.
+**This is new code that no person has reviewed. Do not rely on it alone to protect anything that matters.** There is no
+release yet, so there is no version with security support.
 
 ## Reporting a vulnerability
 
@@ -19,5 +19,5 @@ In scope, for example:
 - a card in the terminal or in Discord that hides or misrepresents part of a request
 - in the demo, a press by someone else, or input typed ahead, that counts as an approval
 
-Out of scope: that the core is missing, the gaps listed in the [threat model](THREAT_MODEL.md#known-gaps), and problems in
+Out of scope: the gaps listed in the [threat model](THREAT_MODEL.md#known-gaps), and problems in
 the Claude Agent SDK or Discord themselves.

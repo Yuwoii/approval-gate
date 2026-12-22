@@ -1,7 +1,7 @@
 {
   "name": "approval-gate",
   "version": "0.0.0",
-  "description": "Human approval for LLM agent actions, with a harness that measures where approvals go wrong. The gate core is not implemented yet.",
+  "description": "Human approval for LLM agent actions, with a harness that measures where approvals go wrong.",
   "license": "MIT",
   "author": "Yuwoii",
   "repository": { "type": "git", "url": "https://github.com/Yuwoii/approval-gate.git" },

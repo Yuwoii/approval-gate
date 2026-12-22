@@ -1,4 +1,4 @@
-/** Thrown by every part of the gate core that has not been written yet. */
+/** For a gate that is incomplete. It passes through the adapter, so that it is not mistaken for a refusal. */
 export class NotImplementedError extends Error {
   /** How many were ever created. The harness uses it to notice a stub error that something swallowed. */
   static thrown = 0;

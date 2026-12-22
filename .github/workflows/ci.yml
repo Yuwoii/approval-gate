@@ -40,9 +40,8 @@ jobs:
         run: python3 scripts/scrub_check.py --history $REQUIRE
 
   core:
-    name: core contract (expected red until implemented)
+    name: core contract tests + scenarios
     runs-on: ubuntu-latest
-    continue-on-error: true # remove when the core is written
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

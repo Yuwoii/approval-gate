@@ -1,10 +1,9 @@
-# Implementing the core
+# The core, step by step
 
-The author writes everything in `src/core/` by hand, without AI. Nobody else, and no AI agent, adds logic, pseudocode or
-hints there or in the tests, documents and commit messages around it; see [the boundary](design.md#1-the-boundary).
+`src/core/` in the order in which its parts build on each other. Claude wrote it in this order; it is also a good order for
+reading it. Each step ends with questions that a reviewer should be able to answer from the code.
 
-The contract for each step is the doc comment above its stub. This file gives the order, the command and the questions
-you should be able to answer before you go on. The tests of each step are listed, in order, in
+The contract for each step is the doc comment above the code. The tests of each step are listed, in order, in
 [section 7 of the design](design.md#7-order-of-work-for-the-core).
 
 Work on one test at a time. The number at the start of its name is enough to select it:
@@ -13,8 +12,8 @@ Work on one test at a time. The number at the start of its name is enough to sel
 node --import tsx --test --test-name-pattern="^3\.2 " test/core/03-expiry.test.ts
 ```
 
-If a test contradicts the contract, the test may be the one that is wrong: none has passed against a real core yet.
-Fix the wording or the test, and list the change in the changelog.
+If a test contradicts the contract, either can be wrong. Decide for the safer reading, fix the other one, and list the
+change in the changelog.
 
 ## Step 1: one string per value
 
@@ -128,7 +127,7 @@ node --import tsx --test test/core/08-failure.test.ts
 - For each thing the gate waits for: what ends the wait? For which one does nothing end it, and why is that acceptable?
 - How do you know that no timer is left?
 
-Now the scenarios can pass. Run them, then regenerate the results table:
+The scenarios depend on the steps up to here. After a change, run them and regenerate the results table:
 
 ```sh
 node --import tsx --test test/core/scenarios.test.ts
@@ -162,12 +161,3 @@ node --import tsx --test test/core/10-audit.test.ts
 - What happens to later entries when one write fails?
 - What does "no secret in the line" mean exactly, and which test would notice a violation?
 - What does this log prove, and what does it not prove?
-
-## Afterwards
-
-1. `npm run test:core` passes completely, and `npm run demo` works with you as the approver.
-2. `npm run eval`, and commit the new table together with the core.
-3. In `ci.yml`, remove `continue-on-error` from the core job and rename it.
-4. Search for "not implemented", "does not exist yet" and "until the core" in README, THREAT_MODEL, SECURITY, CHANGELOG,
-   `package.json` and the bug report form, and correct each statement.
-5. Update "AI authorship" in the README.

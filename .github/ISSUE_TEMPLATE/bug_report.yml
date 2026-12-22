@@ -5,7 +5,6 @@ body:
   - type: markdown
     attributes:
       value: |
-        The gate core is not implemented yet: "core not implemented" is expected and not a bug.
         Remove tokens, IDs and names before you paste anything.
   - type: input
     id: version
@@ -15,7 +14,7 @@ body:
     id: part
     attributes:
       label: "Which part?"
-      options: [SDK adapter, scenarios or harness, contracts or contract tests, demo in the terminal, demo with Discord, documentation]
+      options: [gate core, SDK adapter, scenarios or harness, contracts or contract tests, demo in the terminal, demo with Discord, documentation]
     validations: { required: true }
   - type: textarea
     id: what

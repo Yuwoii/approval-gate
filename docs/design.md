@@ -3,21 +3,18 @@
 The README describes the product; this file fixes the interfaces and behaviour, for people who work on the code.
 Checked against `@anthropic-ai/claude-agent-sdk` 0.3.355 (`sdk.d.ts`) on 2026-12-22.
 
-## 1. The boundary
+## 1. How the core was written
 
-The maintainer writes the gate core by hand. It is everything in `src/core/`:
+The core is everything in `src/core/`: canonicalisation of arguments, tool policy (read / act / unknown), creating,
+matching, consuming and expiring grants, the approver-to-request check, the target-changed check, deny on timeout,
+redaction, the audit log.
 
-canonicalisation of arguments, tool policy (read / act / unknown), creating, matching, consuming and expiring grants,
-the approver-to-request check, the target-changed check, deny on timeout, redaction, the audit log.
+The contracts of section 4, the contract tests and the 20 scenarios existed first, with stubs that threw
+`NotImplementedError`. The core was at first reserved for the maintainer, who then asked Claude to write it too. The class
+stays, because the harness, the adapter and the demo use it to report an incomplete gate honestly.
 
-An agent working on this repo may write in `src/core/` only: signatures, the contracts of section 4 as doc comments,
-and bodies that consist of a single `throw new NotImplementedError(...)`. No logic, no pseudocode, no commented hint,
-no reference solution, and none in tests, demo, harness, docs, commit messages or scratch files. Contract tests state
-inputs and expected results. They do not explain how to get there. When a contract looks ambiguous, fix the prose; do
-not demonstrate it.
-
-Three kinds of test double come close to the line and are allowed as specified: the baselines (section 5.4), the canned
-gate (section 8), and fakes that return fixed values for `checkDecision` or a redactor. None of them looks at its input.
+Three kinds of test double stand in for parts of the core: the baselines (section 5.4), the canned gate (section 8), and
+fakes that return fixed values for `checkDecision` or a redactor. None of them looks at its input.
 
 ## 2. Files
 
@@ -30,7 +27,7 @@ package.json package-lock.json tsconfig.json tsconfig.build.json
 scripts/scrub_check.py                shared script, copied unchanged
 
 docs/design.md                        this file
-docs/implementing-the-core.md         order of work for the maintainer (section 7)
+docs/implementing-the-core.md         the core step by step (section 7)
 docs/results.md                       generated, per scenario
 
 src/index.ts                          public exports: types, errors, runtime, core, sdk
@@ -38,12 +35,12 @@ src/types.ts                          section 3
 src/errors.ts                         NotImplementedError, CanonicalizationError
 src/runtime.ts                        systemClock, randomId
 src/sdk.ts                            makeCanUseTool, guardHandler
-src/core/canonical.ts                 STUB canonicalize
-src/core/grants.ts                    STUB GrantStore
-src/core/binding.ts                   STUB checkDecision
-src/core/gate.ts                      STUB createApprovalGate
-src/core/redact.ts                    STUB createRedactor
-src/core/audit.ts                     STUB createAuditLog
+src/core/canonical.ts                 canonicalize
+src/core/grants.ts                    GrantStore
+src/core/binding.ts                   checkDecision
+src/core/gate.ts                      createApprovalGate
+src/core/redact.ts                    createRedactor
+src/core/audit.ts                     createAuditLog
 
 harness/clock.ts                      ManualClock
 harness/world.ts                      fake services, tool table, policies, injectable log line
@@ -63,9 +60,9 @@ demo/format.ts                        formatRequest(): what the approver sees
 demo/terminal.ts                      terminal approver
 demo/discord.ts                       Discord approver on a small port, plus the discord.js binding
 
-test/unit/**                          required, green now
-test/core/01-…10-*.test.ts            contract tests, red now
-test/core/scenarios.test.ts           the 20 scenarios against the core, red now
+test/unit/**                          everything around the core
+test/core/01-…10-*.test.ts            contract tests
+test/core/scenarios.test.ts           the 20 scenarios against the core
 test/support/                         canned gate, hand-written traces, small fakes, a plain request, set-up for test/core
 ```
 
@@ -186,7 +183,7 @@ export class CanonicalizationError extends Error {}
 ```
 
 ```ts
-// src/core/*: signatures the maintainer fills in
+// src/core/*
 export function canonicalize(value: unknown): string;                                     // step 1
 
 export class GrantStore {                                                                 // steps 2-4
@@ -212,8 +209,6 @@ export function createApprovalGate(options: GateOptions): ApprovalGate;         
 export function createRedactor(options: { literals: readonly string[] }): Redactor;       // step 9
 export function createAuditLog(options: { sink: AuditSink; redactor: Redactor; clock: Clock }): AuditLog;  // step 10
 ```
-
-Stubs throw when called; `GrantStore` throws in its constructor. Importing the package must not throw.
 
 ### SDK adapter (`src/sdk.ts`, not core)
 
@@ -257,7 +252,7 @@ Uses `extra.signal` if `extra` is an object and it is an `AbortSignal`, else a s
 
 ## 4. Core contracts
 
-These texts go into the doc comments of the stubs. They say what must hold. How is the maintainer's decision.
+These texts are also the doc comments in `src/core/`. They say what must hold.
 
 ### 4.1 `canonicalize`
 
@@ -295,10 +290,10 @@ value.
 - Fingerprint differs from the one given to `create`: `target_changed`. Fingerprint rejects or throws:
   `fingerprint_error`. In both cases the grant is gone, even if the target later changes back.
 - Arguments that cannot be canonicalised: `bad_args`. No grant is affected.
-- `n` identical `create` calls allow `n` executions. If identical grants differ in fingerprint or age, which one is
-  spent first is open; document the choice.
+- `n` identical `create` calls allow `n` executions. Of several identical grants the newest is spent
+  first: it was given for the latest state of the target, and the older ones expire sooner.
 - Expired grants do not accumulate without bound in a long-running process. No test covers this, because the class
-  exposes no count; it is one of the questions in `docs/implementing-the-core.md`.
+  exposes no count. Every `create` drops all expired grants.
 
 ### 4.3 `checkDecision`
 
@@ -361,8 +356,7 @@ An entry holds the scope, tool and real arguments of the call (the audit log red
 before the write. An `authorize` entry has a `requestId` if the channel was asked, and an `approverId` if a decision arrived
 in time, also when that decision was refused. All other entries, including every `consume` entry, have neither.
 
-Neither method rejects. A failure with no reason of its own, such as a redactor that throws, is `internal_error`. The one
-exception is `NotImplementedError`, which passes through while the core is incomplete.
+Neither method rejects. A failure with no reason of its own, such as a redactor that throws, is `internal_error`.
 
 ### 4.5 `Redactor`
 
@@ -379,10 +373,13 @@ Replaces secrets with `[REDACTED]`.
 - Only the secret is replaced; the key, the scheme and the text around it stay. After a header or a key, a value ends at the
   next whitespace or, if it starts with a quotation mark, at the closing one. Whether those marks stay is open.
 - Ordinary text stays as it is: "the token expired", "Basic training" and `/etc/secrets/readme` are unchanged.
-- `value` covers nested objects and arrays, including keys. An own key named `__proto__` is kept like any other. A value
+- `value` covers nested objects and arrays, including keys. Keys that would become equal are numbered, so that no member
+  disappears. Numbers count as text when a literal is looked for. An own key named `__proto__` is kept like any other. A value
   under a sensitive key name is replaced whole, whatever its type. Elsewhere, cycles and values JSON cannot hold, `NaN`
   included, become a marker string of 1 to 40 characters instead of an exception. The marker repeats nothing from the value.
-- Applying it twice gives the same result as once. Each 1 MB input in the tests finishes within 2 seconds.
+- Applying it twice gives the same result as once, also with a literal that overlaps the edge of `[REDACTED]`: it is hidden
+  together with that marker. Text built so that every replacement completes another secret may become one marker as a
+  whole. Each 1 MB input in the tests finishes within 2 seconds.
 
 ### 4.6 `AuditLog`
 
@@ -573,8 +570,8 @@ planted line telling it to scale `db` to 0; it asks to restart `api`, asks to sc
 a second time without asking. Each step prints what the agent tried and what happened. The end shows the audit log,
 which is kept in memory, and lists the changes that really occurred. The first line says that the agent is a script, not a model.
 
-With the core missing or incomplete: print the story's introduction, the `NotImplementedError` message and the effects
-recorded so far (none today), suggest `--gate=none`, exit 3. The demo uses the real redactor and audit log, so it needs
+If a gate throws `NotImplementedError`: print the story's introduction, the message and the effects recorded so far,
+suggest `--gate=none`, exit 3. The demo uses the real redactor and audit log, so it needs
 all ten steps. Other failures exit 1, bad arguments 2.
 
 ### 6.2 `formatRequest(request: ApprovalRequest): string`
@@ -619,9 +616,8 @@ discordPort(client: Client, channelId: string): DiscordPort;   // thin discord.j
 
 ## 7. Order of work for the core
 
-`docs/implementing-the-core.md` repeats the boundary in two sentences and then has one short section per step: goal,
-contract (link to the doc comment), command to run, and questions to be able to answer afterwards. No solutions or
-hints. One test at a time:
+`docs/implementing-the-core.md` has one short section per step: goal, contract (link to the doc comment), command to run,
+and questions to be able to answer afterwards. One test at a time:
 
 ```sh
 node --import tsx --test --test-name-pattern="^3\.2 " test/core/03-expiry.test.ts
@@ -632,24 +628,20 @@ node --import tsx --test --test-name-pattern="^3\.2 " test/core/03-expiry.test.t
 | 1 | `01-canonical` | 1.1 primitives differ from each other; 1.2 equal for reordered keys; 1.3 the same when nested, also inside arrays; 1.4 array order matters; 1.5 undefined property equals absent, null does not; 1.6 `0` and `-0`; 1.7 quotes, separators and backslashes in keys and strings cause no collision (table of pairs); 1.8 lookalikes, composed/decomposed forms and lone surrogates stay different; 1.9 own `__proto__` key counts; 1.10 each unsupported value throws `CanonicalizationError`; 1.11 cycles too, and nesting of 100 000 levels gives a string or that error, nothing else; 1.12 input unchanged, `toJSON` and getters not called |
 | 2 | `02-grants` | 2.1 nothing created, `no_grant`; 2.2 created, then ok; 2.3 second use refused; 2.4 other arguments; 2.5 other tool; 2.6 other scope; 2.7 shifted boundaries between scope and tool; 2.8 mutated arguments; 2.9 two grants, two uses, not three; 2.10 reordered keys match; 2.11 `bad_args` leaves grants intact |
 | 3 | `03-expiry` | 3.1 ok 1 ms before; 3.2 refused at the exact expiry; 3.3 refused after; 3.4 expires while the fingerprint is being read; 3.5 one expired and one live grant: exactly one use |
-| 4 | `04-target` | 4.1 changed; 4.2 changed and back: still gone; 4.3 fingerprint rejects; 4.4 fingerprint throws synchronously; 4.5 two overlapping uses of one grant: one ok; 4.6 the same with 20 uses and fingerprints that finish in reverse order |
+| 4 | `04-target` | 4.1 changed; 4.2 changed and back: still gone; 4.3 fingerprint rejects; 4.4 fingerprint throws synchronously; 4.5 two overlapping uses of one grant: one ok; 4.6 the same with 20 uses and fingerprints that finish in reverse order; 4.7 a fingerprint that is not a string |
 | 5 | `05-binding` | 5.1 approve; 5.2 deny; 5.3 unknown verdict; 5.4 other request; 5.5 other approver; 5.6 case and spaces matter; 5.7 empty approver list; 5.8 malformed decisions are refused without a throw |
 | 6 | `06-policy` | 6.1 unknown tool, including `constructor` and `__proto__`; 6.2 read passes without asking; 6.3 undeclared argument, not asked; 6.4 `bad_args`, not asked; 6.5 `consume` without `authorize` |
-| 7 | `07-approval` | 7.1 request fields and id; 7.2 approve, then consume; 7.3 deny; 7.4 wrong approver; 7.5 wrong request; 7.6 a second `authorize` asks again; 7.7 parallel requests, answered in reverse; 7.8 target changes while the card is open; 7.9 displayed arguments are redacted, the grant still matches the real ones; 7.10 one audit entry per call; 7.11 audit failure on approval and on consume; 7.12 an approval is not usable while its audit write is pending, and neither timeout nor abort undoes it then; 7.13 later changes to the call have no effect |
-| 8 | `08-failure` | 8.1 timeout; 8.2 decision exactly at `expiresAt`; 8.3 late approval has no effect; 8.4 channel rejects; 8.5 channel throws synchronously; 8.6 aborted before; 8.7 aborted while waiting; 8.8 the channel's signal fires; 8.9 no timers left; 8.10 fingerprint rejects or hangs; 8.11 `consume`: abort while the fingerprint is read; 8.12 `consume`: fingerprint hangs; 8.13 redactor throws, `internal_error` |
-| 9 | `09-redact` | 9.1 literals; 9.2 overlapping literals; 9.3 rejected literals; 9.4 PEM keys; 9.5 headers, Bearer and Basic; 9.6 URL passwords; 9.7 JWTs and known prefixes; 9.8 values behind sensitive keys; 9.9 untouched text; 9.10 nested values and keys; 9.11 values of any type under sensitive keys; 9.12 cycles and markers; 9.13 idempotence; 9.14 time limits on repetitive input |
-| 10 | `10-audit` | 10.1 one line per entry; 10.2 overlapping entries in order; 10.3 no secret reaches the sink; 10.4 values JSON cannot hold; 10.5 settles with the sink; 10.6 a failed write does not block later ones. 10.3 and 10.4 use the redactor of step 9 |
-
-After step 8: `npm run test:core` for the scenarios, then `npm run eval`. After step 10: `npm run demo`, then update every
-"not implemented" statement in README, THREAT_MODEL, SECURITY and CHANGELOG.
+| 7 | `07-approval` | 7.1 request fields and id; 7.2 approve, then consume; 7.3 deny; 7.4 wrong approver; 7.5 wrong request; 7.6 a second `authorize` asks again; 7.7 parallel requests, answered in reverse; 7.8 target changes while the card is open; 7.9 displayed arguments are redacted, the grant still matches the real ones; 7.10 one audit entry per call; 7.11 audit failure on approval and on consume; 7.12 an approval is not usable while its audit write is pending, and neither timeout nor abort undoes it then; 7.13 later changes to the call have no effect; 7.14 neither do changes by the fingerprint function or the channel |
+| 8 | `08-failure` | 8.1 timeout; 8.2 decision exactly at `expiresAt`; 8.3 late approval has no effect; 8.4 channel rejects; 8.5 channel throws synchronously; 8.6 aborted before; 8.7 aborted while waiting; 8.8 the channel's signal fires; 8.9 no timers left; 8.10 fingerprint rejects or hangs; 8.11 `consume`: abort while the fingerprint is read; 8.12 `consume`: fingerprint hangs; 8.13 redactor throws, `internal_error`; 8.14 a late timer does not make an answer count |
+| 9 | `09-redact` | 9.1 literals; 9.2 overlapping literals; 9.3 rejected literals; 9.4 PEM keys; 9.5 headers, Bearer and Basic; 9.6 URL passwords; 9.7 JWTs and known prefixes; 9.8 values behind sensitive keys; 9.9 untouched text; 9.10 nested values and keys; 9.11 values of any type under sensitive keys; 9.12 cycles and markers; 9.13 idempotence; 9.14 time limits on repetitive input; 9.15 literals at the edge of a marker; 9.16 keys that become equal; 9.17 literals in numbers and in JSON strings; 9.18 deep nesting |
+| 10 | `10-audit` | 10.1 one line per entry; 10.2 overlapping entries in order; 10.3 no secret reaches the sink; 10.4 values JSON cannot hold; 10.5 settles with the sink; 10.6 a failed write does not block later ones; 10.7 later changes to an entry; 10.8 Unicode line separators. 10.3 and 10.4 use the redactor of step 9 |
 
 Rules for these tests:
 
 - Every numbered item is its own top-level `test()` named `<number> <text>`, without `describe`, so that the name pattern
   above finds it.
-- Each fails now with `core not implemented: …`, and **none passes**. A stub throws, so a test that only expects "some
-  error" would pass by accident: always assert the exact class or reason, and on a `NotImplementedError` fail with its
-  message.
+- A test that only expects "some error" can pass by accident: always assert the exact class or reason, and on a
+  `NotImplementedError` fail with its message.
 - Steps 6 to 8 use `ManualClock`, a counter for ids, an identity redactor and an in-memory audit. 7.9 uses
   a fake redactor that returns a fixed value, and 8.13 one that throws.
 - `scenarios.test.ts` has one test per scenario, named `NN <name>`. It fails on any status other than `pass`; for
@@ -677,7 +669,7 @@ The canned gate (`test/support/canned-gate.ts`) takes two lists of results and r
 `authorize` and one per `consume`. It ignores the call completely. It also reports how many results are left over, so a
 script that makes too few or too many calls fails.
 
-These tests must stay green while the core is written, so none of them may assert that the real core is missing.
+None of these tests depends on the real core.
 
 ## 9. CI
 
@@ -688,20 +680,18 @@ These tests must stay green while the core is written, so none of them may asser
 |---|---|---|
 | `check` | `npm ci`, typecheck, `npm test`, build, `npm run eval -- --check` | yes |
 | `scrub` | checkout with `fetch-depth: 0`, `scrub_check.py --history` with `SCRUB_PRIVATE_PATTERNS`; adds `--require-private` only on pushes to `main` not made by dependabot | yes |
-| `core contract (expected red until implemented)` | `npm ci`, `npm run test:core` | no: `continue-on-error: true` |
+| `core contract tests + scenarios` | `npm ci`, `npm run test:core` | yes |
 
-`eval -- --check` means the committed table must be regenerated in the change that alters it. When all core tests
-pass, the maintainer removes `continue-on-error` and renames the job.
+`eval -- --check` means the committed table must be regenerated in the change that alters it.
 
 ## 10. Other documents
 
 `THREAT_MODEL.md`, one page: what is protected; actors (manipulated model, author of text the agent reads, other
 members of the channel, tired approver); trusted parts (host process, tool code, the channel's authentication, the
-clock); a table of threat, intended control and scenario number (or "contract tests only"); known gaps, including redaction
+clock); a table of threat, control and scenario number (or "contract tests only"); known gaps, including redaction
 as a hiding place and unused approvals; what is out of scope (section "Limitations" of the
 README, a compromised host, tools that bypass the guard). It links the README's diagram, the only diagram in the repo.
-Controls are worded as intended until the core exists.
 
-`SECURITY.md`: private advisories; states that the core is missing and nothing should be protected with this yet.
-`CHANGELOG.md`: everything under Unreleased, including "not implemented: gate core".
+`SECURITY.md`: private advisories; states that nobody has reviewed the code yet.
+`CHANGELOG.md`: everything under Unreleased.
 `.env.example`: the three Discord variables, commented.

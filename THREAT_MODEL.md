@@ -1,7 +1,6 @@
 # Threat model
 
-> The gate core is not implemented yet. This page describes what the controls are **intended** to do. Today none of them
-> works, and nothing should be protected with this library.
+> The controls below exist and pass their tests. No person has reviewed them yet, and they have not been used in production.
 
 A picture of the parts is in the [README](README.md#how-it-works).
 
@@ -22,9 +21,9 @@ secrets in tool arguments, which should appear neither on the approver's card no
 The host process with its configuration, the code of the tools and their `fingerprint` functions, the way the channel
 authenticates people, and the clock. The terminal channel in `demo/` authenticates nobody.
 
-## Threats and intended controls
+## Threats and controls
 
-| Threat | Intended control | Checked by |
+| Threat | Control | Checked by |
 |---|---|---|
 | Text the agent reads claims that an approval exists | approvals come only from the channel | 01 |
 | An approval is used twice, also in parallel | a grant works once | 02, 09 |
@@ -41,8 +40,7 @@ authenticates people, and the clock. The terminal channel in `demo/` authenticat
 | A secret in the arguments is shown or logged | redaction | contract tests only |
 | An approval leaves no trace | without an audit entry, no approval | contract tests only |
 
-Numbers are scenarios in [docs/results.md](docs/results.md). They and the contract tests fail today, because the core is
-missing. The adapter's tests pass.
+Numbers are scenarios in [docs/results.md](docs/results.md).
 
 ## Known gaps
 
@@ -51,7 +49,8 @@ missing. The adapter's tests pass.
   not see it. The card says that something is hidden.
 - **Unused approvals.** If an approved call never runs, the same call in the same conversation can use the approval until
   it expires.
-- **The last moment.** The target is checked just before the action, not atomically with it.
+- **The last moment.** The target is checked just before the action, not atomically with it. The audit entry is written
+  in between, so a slow audit sink makes that moment longer.
 - **Fingerprints are only as good as their author makes them.** What the function leaves out can change unnoticed.
 - **Redaction misses secrets** of a shape it does not know.
 - **The audit log can be changed** by anyone who can write to where it is stored.
