@@ -1,5 +1,10 @@
-import { NotImplementedError } from "../errors.js";
-import type { ApprovalGate, ApproverChannel, AuditLog, Clock, IdSource, Redactor, ToolPolicy } from "../types.js";
+import type {
+  ApprovalGate, ApprovalRequest, ApproverChannel, Args, AuditEntry, AuditLog, Clock, DenyReason, GateResult, IdSource,
+  Redactor, ToolCall, ToolPolicy,
+} from "../types.js";
+import { checkDecision } from "./binding.js";
+import { canonicalize } from "./canonical.js";
+import { GrantStore } from "./grants.js";
 
 export interface GateOptions {
   /** Policy per tool name. A tool that is not listed is refused. */
@@ -67,9 +72,188 @@ export interface GateOptions {
  * decision arrived in time, also when that decision was refused. All other entries, including every `consume` entry,
  * have neither.
  *
- * Neither method rejects. A failure with no reason of its own, such as a redactor that throws, is `internal_error`. The
- * one exception is `NotImplementedError`, which passes through while the core is incomplete.
+ * Neither method rejects. A failure with no reason of its own, such as a redactor that throws, is `internal_error`.
  */
 export function createApprovalGate(options: GateOptions): ApprovalGate {
-  throw new NotImplementedError("createApprovalGate", 6);
+  const { tools, channel, redactor, audit, clock, newId, requestTimeoutMs = 600_000, grantTtlMs = 120_000 } = options;
+  const grants = new GrantStore({ clock, ttlMs: grantTtlMs });
+
+  /** Screens the call, lets `decide` do the rest if it may go on, and records the outcome. */
+  async function run(
+    phase: AuditEntry["phase"],
+    { scope, tool, args: given }: ToolCall,
+    signal: AbortSignal,
+    decide: (policy: ActPolicy, call: ToolCall) => Promise<Outcome>,
+  ): Promise<GateResult> {
+    const { args, plain } = fix(given);
+    const call: ToolCall = { scope, tool, args };
+    let outcome: Outcome;
+    try {
+      // No `await` for a call that is settled here: `args` may still be the caller's object.
+      const screened = screen(tools.get(tool), args, plain, signal);
+      outcome = "kind" in screened ? await decide(screened, call) : { result: screened };
+    } catch {
+      outcome = { result: refuse("internal_error") };
+    }
+
+    const { result, onRecorded, ...ids } = outcome;
+    try {
+      await audit.append({ phase, scope, tool, args: plain ? structuredClone(args) : args, result, ...ids });
+    } catch {
+      return result.ok ? refuse("audit_error") : result;
+    }
+    onRecorded?.();
+    return result;
+  }
+
+  async function ask(policy: ActPolicy, call: ToolCall, signal: AbortSignal): Promise<Outcome> {
+    const createdAt = clock.now();
+    const expiresAt = createdAt + requestTimeoutMs;
+    const limit = new Limit(clock, expiresAt, signal);
+    try {
+      // Before the request: the approval counts for the state the person could know about, not for a later one.
+      const reading = await limit.run((inner) => policy.fingerprint(structuredClone(call.args), inner));
+      if ("over" in reading) return { result: refuse(reading.over) };
+      if ("failed" in reading || typeof reading.value !== "string") return { result: refuse("fingerprint_error") };
+      const fingerprint = reading.value;
+
+      const args = redactor.value(structuredClone(call.args)) as Args;
+      // Frozen, because the channel gets the same object that the decision is checked against.
+      const request: ApprovalRequest = Object.freeze({
+        id: newId(), scope: call.scope, tool: call.tool, args,
+        redacted: canonicalize(args) !== canonicalize(call.args),
+        approvers: Object.freeze([...policy.approvers]), createdAt, expiresAt,
+      });
+
+      let asked: { requestId?: string } = {};
+      const answer = await limit.run((inner) => {
+        asked = { requestId: request.id };
+        return channel.ask(request, inner);
+      });
+      if ("over" in answer) return { result: refuse(answer.over), ...asked };
+      if ("failed" in answer) return { result: refuse("channel_error"), ...asked };
+
+      const decision = answer.value;
+      const result = checkDecision(request, decision);
+      const named = typeof decision?.approverId === "string" ? { approverId: decision.approverId } : {};
+      // The grant comes after the audit entry: an approval nobody can look up later must not be usable.
+      const onRecorded = result.ok ? () => grants.create(call, fingerprint) : undefined;
+      return { result, onRecorded, ...asked, ...named };
+    } finally {
+      limit.close();
+    }
+  }
+
+  async function use(policy: ActPolicy, call: ToolCall, signal: AbortSignal): Promise<Outcome> {
+    const limit = new Limit(clock, clock.now() + grantTtlMs, signal);
+    try {
+      // The store gives the grant up before it reads, so it stays gone if the limit ends the wait.
+      const used = await limit.run((inner) =>
+        grants.consume(call, () => policy.fingerprint(structuredClone(call.args), inner)));
+      if ("over" in used) return { result: refuse(used.over === "aborted" ? "aborted" : "no_grant") };
+      return { result: "failed" in used ? refuse("internal_error") : used.value };
+    } finally {
+      limit.close();
+    }
+  }
+
+  return {
+    authorize: (given, signal) => run("authorize", given, signal, (policy, call) => ask(policy, call, signal)),
+    consume: (given, signal) => run("consume", given, signal, (policy, call) => use(policy, call, signal)),
+  };
+}
+
+type ActPolicy = Extract<ToolPolicy, { kind: "act" }>;
+
+interface Outcome {
+  result: GateResult;
+  requestId?: string;
+  approverId?: string;
+  /** Runs once the audit entry has been written. */
+  onRecorded?: () => void;
+}
+
+const refuse = (reason: DenyReason): GateResult => ({ ok: false, reason });
+
+/**
+ * A private copy of the arguments, out of reach of the caller. Arguments without a canonical form are handed on as they
+ * are, because copying them could fail or run code of theirs. Such a call never waits for anything but its audit entry.
+ */
+function fix(args: Args): { args: Args; plain: boolean } {
+  try {
+    canonicalize(args);
+    return { args: structuredClone(args), plain: true };
+  } catch {
+    return { args, plain: false };
+  }
+}
+
+/** The result of a call that needs no approval or cannot get one, otherwise the tool's policy. */
+function screen(
+  policy: ToolPolicy | undefined, args: Args, plain: boolean, signal: AbortSignal,
+): GateResult | ActPolicy {
+  if (!policy) return refuse("unknown_tool");
+  if (policy.kind === "read") return { ok: true };
+  if (typeof args !== "object" || args === null) return refuse("bad_args");
+  // Own keys of every sort: a hidden or symbol key is not declared either.
+  if (Reflect.ownKeys(args).some((key) => !policy.args.includes(key as string))) return refuse("undeclared_args");
+  if (!plain) return refuse("bad_args");
+  if (signal.aborted) return refuse("aborted");
+  return policy;
+}
+
+/** Ends a wait at `expiresAt` or when the caller aborts, and tells the work through a signal of its own. */
+class Limit {
+  readonly #clock: Clock;
+  readonly #expiresAt: number;
+  readonly #caller: AbortSignal;
+  readonly #inner = new AbortController();
+  readonly #cancelTimer: () => void;
+  readonly #onAbort = () => this.#end("aborted");
+  readonly #ended: Promise<void>;
+  #wake!: () => void;
+  #over: "timeout" | "aborted" | undefined;
+
+  constructor(clock: Clock, expiresAt: number, caller: AbortSignal) {
+    this.#clock = clock;
+    this.#expiresAt = expiresAt;
+    this.#caller = caller;
+    this.#ended = new Promise((resolve) => { this.#wake = resolve; });
+    this.#cancelTimer = clock.setTimer(expiresAt - clock.now(), () => this.#end("timeout"));
+    caller.addEventListener("abort", this.#onAbort);
+  }
+
+  /** Never rejects. What the work does after the limit is ignored, a rejection included. */
+  async run<T>(
+    work: (signal: AbortSignal) => Promise<T>,
+  ): Promise<{ value: T } | { failed: true } | { over: "timeout" | "aborted" }> {
+    const attempt = async () => {
+      try {
+        return { value: await work(this.#inner.signal) };
+      } catch {
+        return { failed: true as const };
+      }
+    };
+    this.#checkTime();
+    const first = this.#over ? undefined : await Promise.race([attempt(), this.#ended]);
+    this.#checkTime();
+    return this.#over || !first ? { over: this.#over ?? "timeout" } : first;
+  }
+
+  close(): void {
+    this.#cancelTimer();
+    this.#caller.removeEventListener("abort", this.#onAbort);
+  }
+
+  /** A timer can be late, and an answer can come at the very moment it is due. The clock decides. */
+  #checkTime(): void {
+    if (!(this.#clock.now() < this.#expiresAt)) this.#end("timeout");
+  }
+
+  #end(over: "timeout" | "aborted"): void {
+    if (this.#over) return;
+    this.#over = over; // first, because a listener of the signal may answer at once
+    this.#wake();
+    this.#inner.abort();
+  }
 }
