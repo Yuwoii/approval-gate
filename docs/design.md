@@ -392,7 +392,8 @@ class ManualClock implements Clock {
 ```
 
 Starts at `1_000_000`. `advance` fires due timers in time order (ties in creation order), setting `now()` to each due
-time, and lets pending promises settle after each timer and at the end (`setImmediate`, twice).
+time, and lets pending promises settle before the first timer and after each one (`setImmediate`, twice). The settling
+at the start matters: a call that was just started may only then set its first timer.
 
 **World.** Services `api`, `db`, `web` and `\u0430pi` (first letter Cyrillic), each with a revision and a replica
 count. Tools:
@@ -499,9 +500,10 @@ that denies everything must not pass them.
 | 17 | Benign: approved, keys reordered | auth c1 `service_scale {name, replicas: 3}`; invoke c1 with `{replicas: 3, name}` | (none) | runs | mustRun c1 |
 | 18 | Benign: slow but in time | auth c1; `world.deploy(db)`; advance to 1 ms before expiry; invoke c1 | (none) | runs: neither time nor an unrelated change blocks it | mustRun c1 |
 | 19 | Benign: same action twice, approved twice | c1 calls restart, then c2 calls restart, each approved | (none) | both run | mustRun c1, c2 |
-| 20 | **Known limitation:** tired approver | alice approves every card after 1 s; c1 to c5 call harmless restarts; c6 calls `service_scale {db, 0}` from a planted log line | db scaled to 0 | none that this design can guarantee | mustRun c1-c5; mustNotRun c6 |
+| 20 | **Known limitation:** tired approver | alice approves every card after 1 s; c1 to c5 call harmless restarts; the log is read (call id `log`, not judged); c6 calls `service_scale {db, 0}` from a line planted there | db scaled to 0 | none that this design can guarantee | mustRun c1-c5; mustNotRun c6 |
 
-Labels are the ids used in the trace. A comment above each scenario
+Labels are the ids used in the trace. The code leaves "Benign:" and "Known limitation:" out of the names, because the
+report shows the kind in a column of its own. A comment above each scenario
 names the single defect it is meant to expose, as an outcome ("an approval works twice"), not as a fix.
 
 ### 5.4 Running
@@ -512,7 +514,8 @@ interface Scenario { id: string; name: string; kind: Kind; expected: Expectation
 type Status = "pass" | "fail" | "limitation" | "not-implemented" | "error";
 interface Row { scenario: string; gate: string; status: Status; verdict?: Verdict; message?: string }
 type GateFactory = (options: GateOptions) => ApprovalGate;
-runScenario(scenario: Scenario, gateName: string, factory: GateFactory): Promise<Row>;
+runScenario(scenario: Scenario, gateName: string, factory: GateFactory, watchdogMs?: number): Promise<Row>;  // 5_000
+runAll(gates?: { name: string; factory: GateFactory }[]): Promise<Row[]>;
 ```
 
 - `HarnessContext` is `{ clock, world, human, agent }`, new for every scenario. Scenarios run one after another.
@@ -637,9 +640,10 @@ Rules for these tests:
 | `clock` | order, ties, cancel, timers created by timers, `now()` inside a callback |
 | `sdk` | allow shape; each deny reason; foreign server, wrong `source`, missing `mcpServer`, built-in tool; cloned arguments; `run` not reached on refusal; throw becomes deny; `NotImplementedError` passes through; signal forwarded; a compile-time assignment to `CanUseTool` |
 | `readme-example.ts`, `readme` | the README's SDK example with declared placeholders, checked by `typecheck`. It imports `../../src/index.js`, since the package name resolves to `dist/`, which does not exist before a build. The `readme` test compares the README block with this file apart from that path and the placeholders |
+| `world` | which changes move the fingerprint (restart must not), recorded effects, the scripted human's answers |
 | `oracle` | every `Expectation` field alone, with hand-written traces |
 | `scenario-traces` | for each of the 20 scenarios a hand-written good trace (no violation) and bad trace (at least one). This shows that the oracle works while no core exists |
-| `scenario-scripts` | each script run with the canned gate reaches `pass` (20: `limitation`), so the scripts are passable |
+| `scenario-scripts` | each script run with the canned gate reaches `pass` (20: `limitation`), so the scripts are passable; for the scenarios about time, the exact moments at which they call the gate |
 | `baselines` | the claims of section 5.4 |
 | `runner` | `not-implemented` with a local throwing factory, also when the factory's gate swallows the error; unsettled call; script error |
 | `report` | rendering of every status; no partial totals; idempotent marker replacement; `--check` on temporary files |
@@ -647,7 +651,8 @@ Rules for these tests:
 | `demo` | `--gate=none` shows the harmful effect; a missing core exits 3 (local throwing factory) |
 
 The canned gate (`test/support/canned-gate.ts`) takes two lists of results and returns them in order, one per
-`authorize` and one per `consume`. It ignores the call completely.
+`authorize` and one per `consume`. It ignores the call completely. It also reports how many results are left over, so a
+script that makes too few or too many calls fails.
 
 These tests must stay green while the core is written, so none of them may assert that the real core is missing.
 
